@@ -33,3 +33,6 @@ complete.json
 chunk-*.json
 whisper-out/
 files/
+
+# SDK materials (extracted from the Hongguo APK) — never commit.
+sdk/

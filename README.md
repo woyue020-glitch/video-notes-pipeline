@@ -19,7 +19,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | 抖音 (Douyin) | Yes — `fetchers/douyin/` | CDP (real Chromium) → audio stream → MP3 |
 | 小红书 (Xiaohongshu) | Yes — `fetchers/xiaohongshu/` | CDP (real Chromium) → video stream → MP3 |
 | YouTube | Wrapper — `fetchers/youtube/` | yt-dlp SABR fork + PO-token provider |
-| 红果 (Hongguo) | Link only — `fetchers/hongguo/` | Separate GPL-3.0 repo (see below) |
+| 红果 (Hongguo) | Yes — `fetchers/hongguo/` | SDK playback chain (pure-JS v5) → decrypt → MP3 |
 | kanpp.tv | Yes — `fetchers/kanpp/` | Site API → m3u8 → ffmpeg HLS → MP4 |
 | 视频号 (WeChat Channels) | Method only — `fetchers/weixin/` | Parser website (no code; direct fetch is impossible) |
 
@@ -28,7 +28,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 ```
 video-notes-pipeline/
   README.md                     # this file
-  LICENSE                       # MIT
+  LICENSE                       # GPL-3.0
   .gitignore
   fetchers/
     bilibili/                   # web service (bili_server.py + bili_fetch.js + index.html)
@@ -36,7 +36,7 @@ video-notes-pipeline/
     xiaohongshu/                # xhs_fetch.js + xhs_meta.js (CDP, port 9225)
     youtube/                    # youtube_fetch.sh (yt-dlp SABR fork) + yt-geturl.js helper
     kanpp/                      # kanpp_fetch.py (API → m3u8 → MP4)
-    hongguo/                    # README only — links to the separate Hongguo repo
+    hongguo/                    # hongguo_fetch.js (SDK playback chain, pure-JS v5) + NOTICE
     weixin/                     # README only — the parser-website method
   mp3-to-md/
     transcribe_chunks.py        # shared transcription (faster-whisper, resumable)
@@ -82,6 +82,10 @@ cd fetchers/youtube && ./youtube_fetch.sh <youtubeUrl> <outMp3>
 # kanpp.tv
 cd fetchers/kanpp && python3 kanpp_fetch.py --series-id 80612 --episode 2
 
+# Hongguo (no login; anonymous device registration)
+cd fetchers/hongguo && npm install
+node hongguo_fetch.js 7708746364141718552 --ep 1 --out ./hongguo-7708746364141718552-ep1
+
 # Transcribe (any MP3/MP4)
 cd mp3-to-md && pip install -r requirements.txt
 python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
@@ -123,13 +127,21 @@ never commit a profile.
 - The reading site is a separate project (Astro + Cloudflare Pages). The
   only coupling is the Markdown files it ingests.
 
-## Hongguo is separate
+## Hongguo is included (GPL-3.0)
 
-The Hongguo fetcher is a fork of a GPL-3.0 project, so it lives in its own
-repository — https://github.com/woyue020-glitch/hongguo — and is linked
-from `fetchers/hongguo/README.md`, not copied here. That keeps this repo
-MIT. Do not copy Hongguo code, device identities, signed media URLs, or
-SDK material files into this repo.
+The Hongguo fetcher code lives in this repo at `fetchers/hongguo/` — it is
+the modified pipeline from `woyue020-glitch/hongguo` (branch
+`research/device-registration-2026-11-30`, commit `cd4c7a1`), a fork of
+[327044572/hongguo-downloader](https://github.com/327044572/hongguo-downloader).
+Because that code is GPL-3.0, **this whole repo is GPL-3.0** (see
+`LICENSE` and `fetchers/hongguo/NOTICE`).
+
+The pipeline runs on pure JavaScript — no native SDK files are needed to
+run it (the `libmetasec_ml.so` + `sdk-app-config.encoded` materials were
+only used during research to reverse-engineer the v5 signing; see
+`fetchers/hongguo/README.md` for the full explanation). Do not commit
+device identities, signed media URLs, play models, or SDK material files
+into this repo.
 
 ## Rules
 
@@ -145,4 +157,8 @@ SDK material files into this repo.
 
 ## License
 
-MIT. See `LICENSE`. (Hongguo is GPL-3.0 and lives in its own repo.)
+GNU General Public License v3.0. See `LICENSE`. This repo is GPL-3.0
+because it includes the Hongguo fetcher code, which is a fork of the
+GPL-3.0 project 327044572/hongguo-downloader (see
+`fetchers/hongguo/NOTICE` for the upstream attribution and modification
+statement).
