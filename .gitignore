@@ -1,0 +1,35 @@
+# Output files — never commit media, logs, or per-job output.
+*.mp3
+*.mp4
+*.m4a
+*.wav
+*.log
+*.so
+*.encoded
+*.apk
+
+# Browser login sessions and cookies — these are personal credentials.
+chrome-profile/
+chrome-profile-*/
+cookies.txt
+device.json
+
+# Dependencies and caches (reinstall them; see each fetcher's README).
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Local environment and editor files.
+.env
+.DS_Store
+Thumbs.db
+
+# Per-job output directories (transcripts, chunks, receipts live here).
+transcript.txt
+complete.json
+chunk-*.json
+whisper-out/
+files/

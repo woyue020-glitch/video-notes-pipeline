@@ -1,0 +1,1 @@
+{"dependencies":{"chrome-remote-interface":"^0.34.0"},"description":"Fetch a Douyin video's audio straight to MP3 via a real Chromium (CDP). No video file is ever saved.","license":"MIT","main":"douyin_fetch.js","name":"douyin-mp3","scripts":{"fetch":"node douyin_fetch.js"},"version":"1.0.0"}

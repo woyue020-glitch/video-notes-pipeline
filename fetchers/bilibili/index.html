@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B站转 MP3</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #0f172a; color: #e2e8f0; min-height: 100vh;
+         display: flex; justify-content: center; padding: 24px 16px; }
+  .card { width: 100%; max-width: 640px; }
+  h1 { font-size: 22px; margin: 4px 0 6px; color: #fbbf24; }
+  p.sub { color: #94a3b8; font-size: 14px; margin: 0 0 20px; }
+  .row { display: flex; gap: 8px; }
+  input[type=url] { flex: 1; padding: 12px 14px; font-size: 15px; border-radius: 10px;
+    border: 1px solid #334155; background: #1e293b; color: #f1f5f9; outline: none; min-width: 0; }
+  input[type=url]:focus { border-color: #fbbf24; }
+  button { padding: 12px 20px; font-size: 15px; border: 0; border-radius: 10px;
+    background: #fbbf24; color: #0f172a; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 16px; font-size: 14px; color: #93c5fd; min-height: 20px; }
+  #result { margin-top: 12px; display: none; background: #1e293b; border: 1px solid #334155;
+    border-radius: 12px; padding: 16px; }
+  #result h2 { font-size: 16px; margin: 0 0 4px; }
+  #result .meta { font-size: 13px; color: #94a3b8; margin-bottom: 10px; }
+  #result audio { width: 100%; margin-bottom: 10px; }
+  #result a.dl { display: inline-block; padding: 10px 18px; background: #22c55e; color: #052e16;
+    font-weight: 700; border-radius: 8px; text-decoration: none; font-size: 15px; }
+  #err { margin-top: 12px; display: none; background: #450a0a; border: 1px solid #7f1d1d;
+    color: #fca5a5; border-radius: 12px; padding: 12px 16px; font-size: 14px; }
+  h3 { font-size: 15px; color: #94a3b8; margin: 28px 0 8px; }
+  ul#history { list-style: none; margin: 0; padding: 0; }
+  ul#history li { background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+    padding: 10px 12px; margin-bottom: 8px; font-size: 14px; }
+  ul#history li a { color: #93c5fd; text-decoration: none; }
+  ul#history li .sz { color: #94a3b8; font-size: 12px; margin-left: 6px; }
+  .note { margin-top: 24px; font-size: 12px; color: #64748b; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🎵 B站转 MP3</h1>
+  <p class="sub">粘贴 Bilibili 视频链接（BV / av / b23.tv 短链接都可以），转成 MP3 下载。只转第 1 个分 P。</p>
+  <div class="row">
+    <input id="url" type="url" placeholder="https://www.bilibili.com/video/BV..." autocomplete="off">
+    <button id="go" onclick="convert()">转成 MP3</button>
+  </div>
+  <div id="status"></div>
+  <div id="err"></div>
+  <div id="result">
+    <h2 id="title"></h2>
+    <div class="meta" id="meta"></div>
+    <audio id="player" controls preload="none"></audio><br>
+    <a class="dl" id="dl" href="#" download>⬇ 下载 MP3</a>
+  </div>
+  <h3>最近转好的</h3>
+  <ul id="history"><li style="color:#64748b">加载中…</li></ul>
+  <p class="note">说明：只下载公开视频的音频，仅供个人收听学习。需要登录/会员的视频转不了。文件在服务器上保留 7 天。</p>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const STAGE = { starting: '开始…', fetching: '正在读取视频信息…',
+  downloading: '正在下载音频…', converting: '正在转成 MP3…', done: '完成' };
+function fmtSize(n){ return n > 1048576 ? (n/1048576).toFixed(1)+' MB' : Math.round(n/1024)+' KB'; }
+function fmtDur(s){ if(!s) return ''; const m = Math.floor(s/60), r = Math.round(s%60);
+  return m + '分' + String(r).padStart(2,'0') + '秒'; }
+async function convert(){
+  const url = $('url').value.trim();
+  if(!url){ $('status').textContent = '请先粘贴一个 B站链接'; return; }
+  $('go').disabled = true; $('err').style.display = 'none'; $('result').style.display = 'none';
+  $('status').textContent = '提交中…';
+  let r;
+  try {
+    r = await fetch('/api/convert', { method: 'POST',
+      headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
+  } catch(e){ $('status').textContent=''; showErr('连不上服务器，请稍后再试'); $('go').disabled=false; return; }
+  const d = await r.json();
+  if(!d.ok){ $('status').textContent=''; showErr(d.error || '提交失败'); $('go').disabled=false; return; }
+  const jid = d.job_id;
+  const timer = setInterval(async () => {
+    let s;
+    try { s = await (await fetch('/api/status/'+jid)).json(); }
+    catch(e){ return; }
+    if(s.status === 'working'){
+      $('status').textContent = (STAGE[s.stage] || '处理中…') + (s.title ? ' — ' + s.title : '');
+    } else {
+      clearInterval(timer); $('go').disabled = false;
+      if(s.status === 'done'){
+        $('status').textContent = '✅ 转好了';
+        $('title').textContent = s.title || '未知标题';
+        $('meta').textContent = [fmtDur(s.duration), fmtSize(s.size)].filter(Boolean).join(' · ');
+        $('player').src = s.download_url; $('dl').href = s.download_url;
+        $('result').style.display = 'block';
+        loadHistory();
+      } else {
+        $('status').textContent = '';
+        showErr('转失败了：' + (s.error || '未知错误'));
+      }
+    }
+  }, 1500);
+}
+function showErr(msg){ const e = $('err'); e.textContent = msg; e.style.display = 'block'; }
+async function loadHistory(){
+  try {
+    const d = await (await fetch('/api/list')).json();
+    const ul = $('history');
+    if(!d.files || !d.files.length){ ul.innerHTML = '<li style="color:#64748b">还没有转好的文件</li>'; return; }
+    ul.innerHTML = d.files.map(f =>
+      '<li><a href="/files/'+encodeURIComponent(f.file)+'">'+f.file+'</a>' +
+      '<span class="sz">'+fmtSize(f.size)+'</span></li>').join('');
+  } catch(e){ $('history').innerHTML = '<li style="color:#64748b">历史记录加载失败</li>'; }
+}
+$('url').addEventListener('keydown', e => { if(e.key === 'Enter') convert(); });
+loadHistory();
+</script>
+</body>
+</html>

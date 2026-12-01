@@ -1,0 +1,1 @@
+{"dependencies":{"chrome-remote-interface":"^0.34.0"},"description":"YouTube audio via the yt-dlp SABR fork + PO-token provider. yt-geturl.js is a CDP diagnostic helper for dumping a watch page's streaming info.","license":"MIT","main":"yt-geturl.js","name":"youtube-mp3","scripts":{"geturl":"node yt-geturl.js"},"version":"1.0.0"}

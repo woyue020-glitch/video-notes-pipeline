@@ -1,0 +1,5 @@
+# Transcription dependencies (mp3-to-md/transcribe_chunks.py).
+# The Whisper model itself is NOT installed by pip — download a CTranslate2
+# model directory (e.g. faster-whisper "small") and pass it via --model.
+faster-whisper
+numpy
