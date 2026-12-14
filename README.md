@@ -1,17 +1,18 @@
 # video-notes-pipeline
 
-Fetch a video's audio from seven Chinese platforms, transcribe it, and turn
-it into a Markdown note. Each platform fetcher only produces an MP3 (or, for
-kanpp.tv, an MP4); the transcription stage is shared and source-agnostic.
+Fetch video audio or public post media from eight platforms, transcribe it,
+and turn it into a Markdown note. The video fetchers produce an MP3 (or, for
+kanpp.tv, an MP4); X is read-only public post/comments/thread/timeline/
+search/media access. The transcription stage is shared and source-agnostic.
 The cleaned Markdown notes are published on a separate reading site — this
 repo is only the fetching + transcription pipeline.
 
 **User guide (Chinese):** [`docs/支持的视频平台与使用方法.md`](docs/支持的视频平台与使用方法.md)
-covers all seven platforms — how to use each one, what works, and what
+covers all eight platforms — how to use each one, what works, and what
 doesn't. Start there if you just want to use the tools. This README is the
 developer view: repo layout, setup, and how the pieces fit together.
 
-## The seven platforms
+## The eight platforms
 
 | Platform | Has code? | How it works |
 | --- | --- | --- |
@@ -22,6 +23,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | 红果 (Hongguo) | Yes — `fetchers/hongguo/` | SDK playback chain (pure-JS v5) → decrypt → MP3 |
 | kanpp.tv | Yes — `fetchers/kanpp/` | Site API → m3u8 → ffmpeg HLS → MP4 |
 | 视频号 (WeChat Channels) | Method only — `fetchers/weixin/` | Parser website (no code; direct fetch is impossible) |
+| X | Yes — `fetchers/x/` | Patched muse-xkit: public post/comments/thread/timeline/search/media, no login |
 
 ## Repo layout
 
@@ -38,12 +40,13 @@ video-notes-pipeline/
     kanpp/                      # kanpp_fetch.py (API → m3u8 → MP4)
     hongguo/                    # hongguo_fetch.js (SDK playback chain, pure-JS v5) + NOTICE
     weixin/                     # README only — the parser-website method
+    x/                          # patched muse-xkit (public, read-only, no login)
   mp3-to-md/
     transcribe_chunks.py        # shared transcription (faster-whisper, resumable)
     requirements.txt
     README.md
   docs/
-    支持的视频平台与使用方法.md  # user guide for all seven platforms (Chinese)
+    支持的视频平台与使用方法.md  # user guide for all eight platforms (Chinese)
 ```
 
 ## Pipeline
@@ -86,6 +89,9 @@ cd fetchers/kanpp && python3 kanpp_fetch.py --series-id 80612 --episode 2
 cd fetchers/hongguo && npm install
 node hongguo_fetch.js 7708746364141718552 --ep 1 --out ./hongguo-7708746364141718552-ep1
 
+# X (public, read-only; see fetchers/x/README.md)
+python3 fetchers/x/scripts/xkit.py read <x-post-url>
+
 # Transcribe (any MP3/MP4)
 cd mp3-to-md && pip install -r requirements.txt
 python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
@@ -118,8 +124,8 @@ never commit a profile.
 ## Decoupling
 
 - Fetchers are independent modules. They share no code with each other;
-  each declares its own dependencies (`package.json`) and only outputs
-  MP3s. The one shared dependency, `chrome-remote-interface`, is declared
+  each declares its own dependencies; video fetchers output MP3/MP4,
+  while X outputs public post data/media and WeChat Channels is method-only. The one shared dependency, `chrome-remote-interface`, is declared
   per fetcher — nothing imports it from another fetcher's `node_modules`.
 - `mp3-to-md/transcribe_chunks.py` is the single shared stage and takes
   any ffmpeg-decodable file; it never knows which platform the audio came

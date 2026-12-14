@@ -36,3 +36,10 @@ files/
 
 # SDK materials (extracted from the Hongguo APK) — never commit.
 sdk/
+
+# X fetcher state/media
+.xkit_state.json
+xkit_state.json
+fetchers/x/media/
+fetchers/x/out/
+*.part
