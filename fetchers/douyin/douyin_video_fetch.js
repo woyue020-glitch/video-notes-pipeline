@@ -4,11 +4,15 @@
 // response, take video.play_addr.url_list[0] (no-watermark direct link) and
 // download the MP4 over plain HTTP.
 //
-// Usage: node douyin_video_fetch.js <videoUrl|awemeId> <outMp4> [--mp3]
+// Usage: node douyin_video_fetch.js <videoUrl|awemeId> [outMp4|outDir] [--mp3]
+//   If [outMp4] is omitted or is a directory, the file is named
+//   "<作者>｜<标题>｜<aweme_id>.mp4" (the aweme_id is the link id) and a
+//   sidecar .json records the link + author.
 // Env: DOUYIN_CDP_PROFILE, CHROME_BIN
 
 const { spawn } = require('child_process');
 const fs = require('fs');
+const path = require('path');
 const https = require('https');
 const CDP = require('chrome-remote-interface');
 
@@ -22,9 +26,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   const args = process.argv.slice(2);
   const wantMp3 = args.includes('--mp3');
-  const [input, outFile] = args.filter((a) => a !== '--mp3');
-  if (!input || !outFile) {
-    console.error('usage: node douyin_video_fetch.js <videoUrl|awemeId> <outMp4> [--mp3]');
+  const [input, outArg] = args.filter((a) => a !== '--mp3');
+  if (!input) {
+    console.error('usage: node douyin_video_fetch.js <videoUrl|awemeId> [outMp4|outDir] [--mp3]');
     process.exit(2);
   }
   const videoUrl = /^\d{15,25}$/.test(input) ? `https://www.douyin.com/video/${input}` : input;
@@ -69,10 +73,23 @@ async function main() {
 
     const urls = (aweme.video && aweme.video.play_addr && aweme.video.play_addr.url_list) || [];
     if (!urls.length) throw new Error('play_addr.url_list empty in detail response');
+    const author = ((aweme.author && aweme.author.nickname) || '').trim();
     const title = (aweme.desc || aweme.aweme_id || 'video').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 60);
-    console.log(JSON.stringify({ aweme_id: aweme.aweme_id, title, urls: urls.length, url0: urls[0].slice(0, 90) + '...' }));
+    const link = `https://www.douyin.com/video/${aweme.aweme_id}`;
+    console.log(JSON.stringify({ aweme_id: aweme.aweme_id, author, link, title, urls: urls.length, url0: urls[0].slice(0, 90) + '...' }));
+
+    const safe = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim();
+    let outFile = outArg;
+    if (!outFile || /[\\/]$/.test(outFile) || (fs.existsSync(outFile) && fs.statSync(outFile).isDirectory())) {
+      const dir = outFile || '.';
+      fs.mkdirSync(dir, { recursive: true });
+      const name = [safe(author) || 'author', safe(title) || aweme.aweme_id, aweme.aweme_id].join('｜') + '.mp4';
+      outFile = path.join(dir, name);
+    }
 
     await download(urls[0], outFile);
+    fs.writeFileSync(outFile.replace(/\.mp4$/i, '.json'),
+      JSON.stringify({ aweme_id: aweme.aweme_id, author, title, link }, null, 2));
     console.log('saved', outFile, fs.statSync(outFile).size);
 
     if (wantMp3) {

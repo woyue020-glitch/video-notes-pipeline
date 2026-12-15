@@ -6,8 +6,11 @@
 
 ```bash
 cd /data/home/vnp-push/video-notes-pipeline/fetchers/douyin
-node douyin_video_fetch.js <链接或 aweme_id> <输出.mp4> [--mp3]
+node douyin_video_fetch.js <链接或 aweme_id> [输出.mp4 或 输出目录] [--mp3]
 ```
+
+第二个参数可省略，或者给一个目录 —— 会自动命名为
+`作者｜标题｜aweme_id.mp4`，并在同目录写一个同名 `.json`（`aweme_id / author / title / link`）。
 
 输入支持三种：
 
