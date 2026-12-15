@@ -17,7 +17,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | Platform | Has code? | How it works |
 | --- | --- | --- |
 | B站 (Bilibili) | Yes — `fetchers/bilibili/` | Web service: paste a link, get an MP3 |
-| 抖音 (Douyin) | Yes — `fetchers/douyin/` | CDP (real Chromium) → audio stream → MP3 |
+| 抖音 (Douyin) | Yes — `fetchers/douyin/` | Headless Chromium → detail API → MP4 (optional MP3) |
 | 小红书 (Xiaohongshu) | Yes — `fetchers/xiaohongshu/` | CDP (real Chromium) → video stream → MP3 |
 | YouTube | Wrapper — `fetchers/youtube/` | yt-dlp SABR fork + PO-token provider |
 | 红果 (Hongguo) | Yes — `fetchers/hongguo/` | SDK playback chain (pure-JS v5) → decrypt → MP3 |
@@ -34,7 +34,7 @@ video-notes-pipeline/
   .gitignore
   fetchers/
     bilibili/                   # web service (bili_server.py + bili_fetch.js + index.html)
-    douyin/                     # douyin_fetch.js (CDP, port 9224)
+    douyin/                     # douyin_video_fetch.js (headless Chromium → MP4)
     xiaohongshu/                # xhs_fetch.js + xhs_meta.js (CDP, port 9225)
     youtube/                    # youtube_fetch.sh (yt-dlp SABR fork) + yt-geturl.js helper
     kanpp/                      # kanpp_fetch.py (API → m3u8 → MP4)
@@ -69,7 +69,7 @@ Each fetcher's README has its own setup.
 ```bash
 # Douyin
 cd fetchers/douyin && npm install
-node douyin_fetch.js <videoUrl> <outMp3>
+node douyin_video_fetch.js <videoUrl|awemeId> <outMp4> [--mp3]
 
 # Xiaohongshu
 cd fetchers/xiaohongshu && npm install

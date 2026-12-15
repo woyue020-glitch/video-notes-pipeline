@@ -1,43 +1,27 @@
 # 抖音 (Douyin)
 
-Fetch a Douyin video's audio straight to MP3 via a real Chromium (CDP).
-Only the MP3 is written; no video file is ever saved.
+一个脚本下载抖音视频（MP4），不用点页面。
 
-## Usage
+## 用法
 
 ```bash
-npm install
-node douyin_fetch.js <videoUrl> <outMp3> [--headed]
+cd /data/home/vnp-push/video-notes-pipeline/fetchers/douyin
+node douyin_video_fetch.js <链接或 aweme_id> <输出.mp4> [--mp3]
 ```
 
-`<videoUrl>` is a `v.douyin.com` short link or a
-`douyin.com/video/<id>` URL. Add `--headed` to run Chromium with a visible
-window (useful for debugging a verification wall).
+输入支持三种：
 
-Env: `DOUYIN_CDP_PROFILE` (Chrome profile dir),
-`DOUYIN_CDP_PORT` (default 9224), `CHROME_BIN` (chromium binary,
-default `chromium`), `DISPLAY` (headed mode).
+- 短链：`https://v.douyin.com/xxxx/`
+- 视频页：`https://www.douyin.com/video/<id>`
+- 纯 aweme_id（15–25 位数字）
 
-## How it works
+示例：
 
-- A real Chromium loads the video page. The "Log in to Douyin" modal is
-  **hidden, never removed** — removing its node makes the app's router
-  bounce back to the homepage.
-- The Network domain is deliberately **not** enabled: its event flood
-  starves evaluate/screenshot responses. The direct play URL is found via
-  performance resource entries instead.
-- The page has several `<video>` elements; the first is a silent loading
-  placeholder (`uuu_265.mp4`). The fetcher picks the real player video
-  (one with a real duration, else a blob src) and prefers the **audio**
-  track (`media-audio-mp4a`) over the video-only track.
-- The play URL is streamed straight into ffmpeg (`-vn -c:a libmp3lame`).
+```bash
+node douyin_video_fetch.js "https://v.douyin.com/ifikdcHTy2o/" out.mp4
+node douyin_video_fetch.js 7704663450961923322 out.mp4 --mp3
+```
 
-## Notes
+输出无水印 MP4；加 `--mp3` 会再导出一份同名 MP3。
 
-- yt-dlp does **not** work for Douyin (it needs fresh cookies and is still
-  rejected). Never log in to Douyin for this.
-- Publish dates are read from the page metadata, never decoded from the
-  aweme ID.
-- Fetches run one at a time (a single CDP port/profile per fetcher).
-- If the script reports "一直没拿到视频直链", check the screenshot it
-  saved (`/tmp/douyin-page.png`) — it is usually a verification wall.
+首次使用先装依赖：`npm install`
