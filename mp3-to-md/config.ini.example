@@ -14,3 +14,8 @@ model = MiniMax-M3
 stream = yes
 temperature = 0.3
 max_tokens = 32768
+
+# 额外请求头（JSON）。OpenCode Go 需要：
+# extra_headers = {"x-opencode-session": "..."}
+# 也可单独写一行：
+# x_opencode_session =

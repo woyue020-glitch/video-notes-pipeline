@@ -62,6 +62,23 @@ Templates in `prompts/`:
 
 `--template` 也可以传一个 `.md` 路径（自定义模板）。
 
+### Extra headers (OpenCode Go 等)
+
+有的服务要额外请求头 —— 例如 OpenCode Go 需要 `x-opencode-session`：
+
+```ini
+[api]
+base_url = https://opencode.ai/zen/go/v1
+model = deepseek-v4.1-flash
+api_key = oc_sk_...
+extra_headers = {"x-opencode-session": "..."}
+```
+
+`extra_headers` 写 JSON；也可以写单行 `x_opencode_session = ...`，或用
+`--header "x-opencode-session: ..."`、环境变量 `CLEAN_OPENCODE_SESSION` /
+`CLEAN_API_HEADERS`（JSON）。
+请求默认带浏览器 User-Agent（部分端点会按 UA 拒绝 Python 默认 UA）。
+
 环境变量优先于 `config.ini`：`CLEAN_API_KEY` / `OPENAI_API_KEY` / `MINIMAX_API_KEY`、
 `CLEAN_API_BASE` / `OPENAI_BASE_URL`、`CLEAN_API_MODEL` / `OPENAI_MODEL`。
 输出：`<stem>_cleaned.md`，默认写在输入文件旁边（或 `--out-dir`）。

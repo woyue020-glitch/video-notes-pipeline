@@ -49,6 +49,7 @@ DEFAULT_SUFFIX = "_cleaned.md"
 DEFAULT_BASE = "https://api.minimaxi.com/v1"
 DEFAULT_MODEL = "MiniMax-M3"
 REQUEST_TIMEOUT = 600
+DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
 # ---------------- 配置 ----------------
@@ -61,6 +62,7 @@ def load_config():
         "stream": True,
         "temperature": 0.3,
         "max_tokens": 32768,
+        "headers": {},
     }
     if CONFIG_PATH.exists():
         cp = configparser.ConfigParser()
@@ -76,6 +78,15 @@ def load_config():
                 cfg["temperature"] = float(sec["temperature"])
             if sec.get("max_tokens"):
                 cfg["max_tokens"] = int(sec["max_tokens"])
+            raw_headers = sec.get("extra_headers", "").strip()
+            if raw_headers:
+                try:
+                    cfg["headers"].update(json.loads(raw_headers))
+                except json.JSONDecodeError:
+                    raise SystemExit("config.ini: extra_headers is not valid JSON")
+            oc_session = sec.get("x_opencode_session", "").strip()
+            if oc_session:
+                cfg["headers"]["x-opencode-session"] = oc_session
 
     for key in ("CLEAN_API_KEY", "OPENAI_API_KEY", "MINIMAX_API_KEY"):
         if os.environ.get(key, "").strip():
@@ -89,6 +100,13 @@ def load_config():
         if os.environ.get(key, "").strip():
             cfg["model"] = os.environ[key].strip()
             break
+    if os.environ.get("CLEAN_API_HEADERS", "").strip():
+        try:
+            cfg["headers"].update(json.loads(os.environ["CLEAN_API_HEADERS"]))
+        except json.JSONDecodeError:
+            raise SystemExit("CLEAN_API_HEADERS is not valid JSON")
+    if os.environ.get("CLEAN_OPENCODE_SESSION", "").strip():
+        cfg["headers"]["x-opencode-session"] = os.environ["CLEAN_OPENCODE_SESSION"].strip()
     return cfg
 
 
@@ -182,7 +200,9 @@ def call_api(text, system_prompt, cfg):
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
+        "User-Agent": DEFAULT_UA,
     }
+    headers.update(cfg.get("headers") or {})
     if cfg["stream"]:
         headers["Accept"] = "text/event-stream"
     req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -253,6 +273,7 @@ def main():
     ap.add_argument("--temperature", type=float, default=None)
     ap.add_argument("--max-tokens", type=int, default=None)
     ap.add_argument("--no-stream", action="store_true", help="disable streaming")
+    ap.add_argument("--header", action="append", default=[], metavar="NAME: VALUE", help="extra request header (repeatable)")
     ap.add_argument("--list-templates", action="store_true", help="list available templates and exit")
     args = ap.parse_args()
 
@@ -272,6 +293,10 @@ def main():
         cfg["max_tokens"] = args.max_tokens
     if args.no_stream:
         cfg["stream"] = False
+    for h in args.header:
+        if ":" in h:
+            k, v = h.split(":", 1)
+            cfg["headers"][k.strip()] = v.strip()
     if not cfg["api_key"]:
         raise SystemExit("no API key: set CLEAN_API_KEY / OPENAI_API_KEY, or [api] api_key in config.ini "
                          "(copy config.ini.example)")
