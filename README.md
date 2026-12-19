@@ -48,8 +48,12 @@ video-notes-pipeline/
     config.ini.example          # copy to config.ini (git-ignored) for the API key
     requirements.txt
     README.md
+  md-to-note/
+    to_note.py                  # mp3-to-md output + metadata -> website-format note (API)
+    prompts/note.md             # website note format template
+    README.md
   notes/
-    <platform>/<标题>.md        # final Markdown notes (after mp3-to-md)
+    <platform>/<标题>.md        # website-format notes (output of md-to-note)
   docs/
     支持的视频平台与使用方法.md  # user guide for all eight platforms (Chinese)
 ```
@@ -60,7 +64,8 @@ video-notes-pipeline/
 video link
   → fetcher (per platform) → MP3 (or MP4 for kanpp.tv)
   → transcribe_chunks.py --language zh → transcript.txt
-  → clean_api.py --template <faithful|digest|...> (or by hand) → Markdown note
+  → clean_api.py --template <faithful|digest|...> → 原文 Markdown
+  → to_note.py --platform ... --title ... --author ... --source ... → notes/<platform>/<标题>.md
      (header: title / author / source / date / duration / description,
       body: ## mm:ss–mm:ss sections)
   → reading site (separate project)
