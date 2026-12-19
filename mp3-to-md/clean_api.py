@@ -65,8 +65,8 @@ def load_config():
     if CONFIG_PATH.exists():
         cp = configparser.ConfigParser()
         cp.read(CONFIG_PATH, encoding="utf-8")
-        if cp.has_section("api"):
-            sec = cp["api"]
+        sec = cp["api"] if cp.has_section("api") else (cp["minimax"] if cp.has_section("minimax") else None)
+        if sec is not None:
             cfg["api_key"] = sec.get("api_key", "").strip()
             cfg["base_url"] = sec.get("base_url", cfg["base_url"]).strip() or cfg["base_url"]
             cfg["model"] = sec.get("model", cfg["model"]).strip() or cfg["model"]
