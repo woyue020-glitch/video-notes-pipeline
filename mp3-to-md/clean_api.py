@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Clean / tidy a transcript with an OpenAI-compatible chat API.
+
+Input : transcript.txt produced by transcribe_chunks.py  (`[start - end] text`
+        lines), or any plain text / Markdown file.
+Output: <stem>_cleaned.md next to the input (or in --out-dir).
+
+The prompt is a template file, not built in — see the prompts/ directory.
+  --template faithful   (default) keep the original wording, keep timestamps
+  --template digest     optional key-points summary template
+  --template path/to/any.md   use your own template
+  --list-templates      show the available templates
+
+Configuration (API key etc.), env vars take priority over config.ini:
+  CLEAN_API_KEY    / OPENAI_API_KEY
+  CLEAN_API_BASE   / OPENAI_BASE_URL   (default https://api.minimaxi.com/v1)
+  CLEAN_API_MODEL  / OPENAI_MODEL      (default MiniMax-M3)
+config.ini (next to this script, git-ignored):
+  [api]
+  api_key = ...
+  base_url = https://api.minimaxi.com/v1
+  model = MiniMax-M3
+  stream = yes
+  temperature = 0.3
+  max_tokens = 32768
+
+Usage:
+  python3 clean_api.py transcript.txt
+  python3 clean_api.py out/transcript.txt --template digest --out-dir notes/
+  python3 clean_api.py some-dir/            # every .txt in the directory
+"""
+
+import argparse
+import configparser
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROMPTS_DIR = HERE / "prompts"
+CONFIG_PATH = HERE / "config.ini"
+DEFAULT_SUFFIX = "_cleaned.md"
+DEFAULT_BASE = "https://api.minimaxi.com/v1"
+DEFAULT_MODEL = "MiniMax-M3"
+REQUEST_TIMEOUT = 600
+
+
+# ---------------- 配置 ----------------
+def load_config():
+    """env > config.ini > 默认值"""
+    cfg = {
+        "api_key": "",
+        "base_url": DEFAULT_BASE,
+        "model": DEFAULT_MODEL,
+        "stream": True,
+        "temperature": 0.3,
+        "max_tokens": 32768,
+    }
+    if CONFIG_PATH.exists():
+        cp = configparser.ConfigParser()
+        cp.read(CONFIG_PATH, encoding="utf-8")
+        if cp.has_section("api"):
+            sec = cp["api"]
+            cfg["api_key"] = sec.get("api_key", "").strip()
+            cfg["base_url"] = sec.get("base_url", cfg["base_url"]).strip() or cfg["base_url"]
+            cfg["model"] = sec.get("model", cfg["model"]).strip() or cfg["model"]
+            stream = sec.get("stream", "yes").strip().lower()
+            cfg["stream"] = stream in ("yes", "true", "1", "on")
+            if sec.get("temperature"):
+                cfg["temperature"] = float(sec["temperature"])
+            if sec.get("max_tokens"):
+                cfg["max_tokens"] = int(sec["max_tokens"])
+
+    for key in ("CLEAN_API_KEY", "OPENAI_API_KEY", "MINIMAX_API_KEY"):
+        if os.environ.get(key, "").strip():
+            cfg["api_key"] = os.environ[key].strip()
+            break
+    for key in ("CLEAN_API_BASE", "OPENAI_BASE_URL"):
+        if os.environ.get(key, "").strip():
+            cfg["base_url"] = os.environ[key].strip()
+            break
+    for key in ("CLEAN_API_MODEL", "OPENAI_MODEL"):
+        if os.environ.get(key, "").strip():
+            cfg["model"] = os.environ[key].strip()
+            break
+    return cfg
+
+
+# ---------------- 模板 ----------------
+def list_templates():
+    out = []
+    if PROMPTS_DIR.is_dir():
+        for p in sorted(PROMPTS_DIR.glob("*.md")):
+            first = ""
+            for line in p.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#"):
+                    first = s
+                    break
+            out.append((p.stem, first))
+    return out
+
+
+def load_template(name):
+    """name 是 prompts/ 下的文件名（不含 .md），或是一个 .md 路径。"""
+    p = Path(name)
+    if p.suffix == ".md" and p.is_file():
+        return p, p.read_text(encoding="utf-8")
+    candidate = PROMPTS_DIR / f"{name}.md"
+    if not candidate.is_file():
+        names = ", ".join(n for n, _ in list_templates()) or "(none)"
+        raise SystemExit(f"unknown template '{name}'. available: {names}")
+    return candidate, candidate.read_text(encoding="utf-8")
+
+
+# ---------------- 调用 API ----------------
+THINK_OPEN = '<think>'
+THINK_CLOSE = '</think>'
+
+
+class ThinkFilter:
+    """Drop <think>...</think> blocks from a streaming delta stream."""
+
+    OPEN = "<think>"
+    CLOSE = "</think>"
+
+    def __init__(self):
+        self.in_think = False
+        self.buf = ""
+
+    def feed(self, delta):
+        out = []
+        self.buf += delta
+        while self.buf:
+            tag = self.CLOSE if self.in_think else self.OPEN
+            idx = self.buf.find(tag)
+            if idx == -1:
+                keep = len(tag) - 1
+                if len(self.buf) > keep:
+                    safe = self.buf[:-keep] if keep > 0 else self.buf
+                    if not self.in_think:
+                        out.append(safe)
+                    self.buf = self.buf[-keep:] if keep > 0 else ""
+                break
+            if self.in_think:
+                self.buf = self.buf[idx + len(tag):]
+                self.in_think = False
+            else:
+                out.append(self.buf[:idx])
+                self.buf = self.buf[idx + len(tag):]
+                self.in_think = True
+        return "".join(out)
+
+    def flush(self):
+        if self.in_think:
+            self.buf = ""
+            return ""
+        out, self.buf = self.buf, ""
+        return out
+
+
+def call_api(text, system_prompt, cfg):
+    url = cfg["base_url"].rstrip("/") + "/chat/completions"
+    payload = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": text},
+        ],
+        "max_tokens": cfg["max_tokens"],
+        "temperature": cfg["temperature"],
+        "stream": cfg["stream"],
+    }
+    if cfg["stream"]:
+        payload["stream_options"] = {"include_usage": True}
+    headers = {
+        "Authorization": f"Bearer {cfg['api_key']}",
+        "Content-Type": "application/json",
+    }
+    if cfg["stream"]:
+        headers["Accept"] = "text/event-stream"
+    req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                 headers=headers, method="POST")
+
+    if cfg["stream"]:
+        return _stream(req)
+    return _nonstream(req)
+
+
+def _stream(req):
+    parts, tf = [], ThinkFilter()
+    with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "ignore").rstrip("\r\n")
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            for choice in chunk.get("choices", []):
+                delta = (choice.get("delta") or {}).get("content", "")
+                if delta:
+                    out = tf.feed(delta)
+                    if out:
+                        parts.append(out)
+                        sys.stdout.write(out)
+                        sys.stdout.flush()
+    rest = tf.flush()
+    if rest:
+        parts.append(rest)
+        sys.stdout.write(rest)
+    print()
+    return "".join(parts)
+
+
+def _nonstream(req):
+    with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    content = body["choices"][0]["message"]["content"]
+    content = re.sub(re.escape(THINK_OPEN) + ".*?" + re.escape(THINK_CLOSE), "", content, flags=re.DOTALL)
+    content = re.sub(re.escape(THINK_OPEN) + ".*$", "", content, flags=re.DOTALL)
+    return content.strip()
+
+
+# ---------------- 主流程 ----------------
+def collect_inputs(target):
+    p = Path(target)
+    if p.is_file():
+        return [p]
+    if p.is_dir():
+        return sorted(x for x in p.glob("*.txt") if x.is_file())
+    raise SystemExit(f"path not found: {target}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Clean/tidy a transcript with an OpenAI-compatible chat API")
+    ap.add_argument("target", nargs="?", help="transcript.txt / a directory of .txt / omit to use ./transcript.txt")
+    ap.add_argument("--template", default="faithful", help="prompt template: a name in prompts/ or a .md path (default: faithful)")
+    ap.add_argument("--out-dir", default=None, help="output directory (default: next to the input file)")
+    ap.add_argument("--suffix", default=DEFAULT_SUFFIX, help=f"output suffix (default: {DEFAULT_SUFFIX})")
+    ap.add_argument("--model", default=None, help="override model")
+    ap.add_argument("--api-base", default=None, help="override OpenAI-compatible base URL")
+    ap.add_argument("--temperature", type=float, default=None)
+    ap.add_argument("--max-tokens", type=int, default=None)
+    ap.add_argument("--no-stream", action="store_true", help="disable streaming")
+    ap.add_argument("--list-templates", action="store_true", help="list available templates and exit")
+    args = ap.parse_args()
+
+    if args.list_templates:
+        for name, desc in list_templates():
+            print(f"{name:12s} {desc}")
+        return 0
+
+    cfg = load_config()
+    if args.model:
+        cfg["model"] = args.model
+    if args.api_base:
+        cfg["base_url"] = args.api_base
+    if args.temperature is not None:
+        cfg["temperature"] = args.temperature
+    if args.max_tokens:
+        cfg["max_tokens"] = args.max_tokens
+    if args.no_stream:
+        cfg["stream"] = False
+    if not cfg["api_key"]:
+        raise SystemExit("no API key: set CLEAN_API_KEY / OPENAI_API_KEY, or [api] api_key in config.ini "
+                         "(copy config.ini.example)")
+
+    template_path, system_prompt = load_template(args.template)
+    print(f"[template] {template_path.name} | model={cfg['model']} | stream={cfg['stream']}", file=sys.stderr)
+
+    target = args.target or "transcript.txt"
+    inputs = collect_inputs(target)
+    if not inputs:
+        raise SystemExit(f"no .txt files found in {target}")
+    out_dir = Path(args.out_dir) if args.out_dir else None
+    if out_dir:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    failed = 0
+    for i, src in enumerate(inputs, 1):
+        text = src.read_text(encoding="utf-8").strip()
+        if not text:
+            print(f"[{i}/{len(inputs)}] {src.name}: empty, skipped", file=sys.stderr)
+            continue
+        print(f"[{i}/{len(inputs)}] {src.name} ({len(text)} chars)", file=sys.stderr)
+        t0 = time.time()
+        try:
+            result = call_api(text, system_prompt, cfg)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")
+            print(f"\n[API error] HTTP {e.code}: {body[:500]}", file=sys.stderr)
+            failed += 1
+            continue
+        except urllib.error.URLError as e:
+            print(f"\n[network error] {e.reason}", file=sys.stderr)
+            failed += 1
+            continue
+        dst_dir = out_dir or src.parent
+        dst = dst_dir / (src.stem + args.suffix)
+        dst.write_text(result.strip() + "\n", encoding="utf-8")
+        print(f"[done] {dst} ({len(result)} chars, {time.time() - t0:.1f}s)", file=sys.stderr)
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

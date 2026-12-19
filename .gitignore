@@ -24,6 +24,7 @@ venv/
 
 # Local environment and editor files.
 .env
+config.ini
 .DS_Store
 Thumbs.db
 

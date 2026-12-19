@@ -37,6 +37,32 @@ python3 transcribe_chunks.py \
 - Output: `transcript.txt` (`[start - end] text` lines), one
   `chunk-<start>.json` receipt per chunk, and `complete.json`.
 
+## Cleaning with an API (`clean_api.py`)
+
+Transcript → cleaned Markdown through any OpenAI-compatible chat API
+(MiniMax by default). The instructions live in template files, not in the
+code — choose one with `--template`, or drop your own `.md` into `prompts/`.
+
+```bash
+cp config.ini.example config.ini        # fill in [api] api_key
+python3 clean_api.py out/transcript.txt                 # default: prompts/faithful.md
+python3 clean_api.py out/transcript.txt --template digest --out-dir notes/
+python3 clean_api.py --list-templates
+```
+
+Templates in `prompts/`:
+
+| name | 用途 |
+| --- | --- |
+| `faithful`（默认） | 尽量保留原文，只做最小校对，保留时间戳（`## mm:ss–mm:ss`） |
+| `digest` | 可选：顶部 精彩看点 / 核心干货 / 时间轴 + 分段正文 |
+
+`--template` 也可以传一个 `.md` 路径（自定义模板）。
+
+环境变量优先于 `config.ini`：`CLEAN_API_KEY` / `OPENAI_API_KEY`、
+`CLEAN_API_BASE` / `OPENAI_BASE_URL`、`CLEAN_API_MODEL` / `OPENAI_MODEL`。
+输出：`<stem>_cleaned.md`，默认写在输入文件旁边（或 `--out-dir`）。
+
 ## Notes
 
 - Transcription is single-threaded by design (`cpu_threads=1`,
@@ -47,5 +73,5 @@ python3 transcribe_chunks.py \
   ffmpeg-supported file — the MP3 step can be skipped for video sources
   (kanpp.tv episodes are transcribed straight from MP4).
 - Cleaning the transcript into a Markdown note (fix homophones, add
-  punctuation, drop filler, preserve content, `## mm:ss–mm:ss` sections)
-  is a separate, human/LLM step — see `../docs/`.
+  punctuation, preserve content and timestamps, `## mm:ss–mm:ss` sections)
+  is done with `clean_api.py` (above), or by hand — see `../docs/`.

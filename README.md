@@ -55,7 +55,7 @@ video-notes-pipeline/
 video link
   → fetcher (per platform) → MP3 (or MP4 for kanpp.tv)
   → transcribe_chunks.py --language zh → transcript.txt
-  → clean (fix homophones, punctuate, drop filler) → Markdown note
+  → clean_api.py --template <faithful|digest|...> (or by hand) → Markdown note
      (header: title / author / source / date / duration / description,
       body: ## mm:ss–mm:ss sections)
   → reading site (separate project)
