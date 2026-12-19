@@ -48,6 +48,8 @@ video-notes-pipeline/
     config.ini.example          # copy to config.ini (git-ignored) for the API key
     requirements.txt
     README.md
+  notes/
+    <platform>/<标题>.md        # final Markdown notes (after mp3-to-md)
   docs/
     支持的视频平台与使用方法.md  # user guide for all eight platforms (Chinese)
 ```
