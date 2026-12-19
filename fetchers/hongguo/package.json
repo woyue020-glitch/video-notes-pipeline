@@ -1,1 +1,1 @@
-{"dependencies":{"axios":"^1.13.2"},"description":"Hongguo (红果短剧) episode fetcher: SDK playback chain (pure-JS v5 signing) → in-memory CENC-AES-CTR decrypt → MP3. Part of video-notes-pipeline (GPL-3.0).","license":"GPL-3.0","name":"hongguo-fetcher","version":"1.0.0"}
+{"dependencies":{"axios":"^1.13.2"},"description":"Hongguo (红果短剧) episode fetcher: SDK playback chain (pure-JS player/v5 signing) → in-memory CENC-AES-CTR decrypt → MP3. Part of video-notes-pipeline (GPL-3.0).","license":"GPL-3.0","name":"hongguo-fetcher","version":"1.0.0"}

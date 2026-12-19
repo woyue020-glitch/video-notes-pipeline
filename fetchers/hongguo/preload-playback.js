@@ -1,25 +1,32 @@
 /**
- * preload 播放路线（纯 JS v5 签名，无需 SDK 材料/emulator）。
+ * 播放取源路线（纯 JS，无需 SDK 材料/emulator）。
  *
- * 请求形状与签名实现来自 jackotom/hongguo-drama（GPL-3.0-only）：
- * - src/native/playback-v5.js（本目录同名文件的 vendored 副本）
- * - preload 路线的 profile/body 取自其 src/native/app-source.js 的 preloadRequest()
+ * 路线与请求形状来自 jackotom/hongguo-drama（GPL-3.0-only）src/native/app-source.js：
+ * - video_tab：GET reading/bookapi/video_tab/multi_video_model/v1，player 签名（x-argus/x-ladon，
+ *   见 playback-signature.js）。2026-12-20 起离线 v5 签名被网关拒绝（200+0），该路线是
+ *   上游 10.0.3 排在第一位、当前唯一可用的 App 取源路线（实测返回 360p–1080p 全档片源）。
+ * - preload：POST reading.snssdk.com/novel/player/multi_video_model/preload/v1，纯 JS v5 签名
+ *   （playback-v5.js，vendored 自上游同名文件）。2026-12-01 起可用，2026-12-20 起同样返回 200+0，
+ *   保留为回退（若服务端恢复 v5 路线可直接复用）。
  * 签名算法源头标注：woshishiq1/drpys via N3urda/hongguoTV。
- *
- * 与 multi_video_model/v1 不同，reading.snssdk.com 的 preload/v1 在 v5 签名下
- * 仍然返回完整 video_model（2026-12-01 实测：5 档片源、main_url、spade_a）。
  */
 const axios = require('axios');
 const crypto = require('crypto');
 const { gzipSync } = require('zlib');
 const { signPlaybackV5 } = require('./playback-v5');
-const { getPlaybackDevice } = require('./playback-device');
+const { signPlayer } = require('./playback-signature');
+const { getPlaybackDevice, resetPlaybackDevice, identityProfileParams } = require('./playback-device');
 const log = require('./logger');
 
 const PRELOAD_API = 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1';
+const VIDEO_TAB_API = 'https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/';
 const VIDEO_HOSTS = ['qznovelvod.com', 'fqnovelvod.com', 'douyinvod.com'];
+// 与上游 signedRoute 的 player 分支实际发出的 UA 一致
+const PLAYER_UA = 'com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
+const VIDEO_TAB_ATTEMPTS = 2;
 
 // 74532 profile：preload 路线的 query 使用该版本的设备/版本字段（非注册 profile）。
+// 设备字段（device_type/device_brand/os_version/os_api）以身份档案为准，见 build 时的覆盖。
 const PRELOAD_PROFILE = {
   aid: '8662', app_name: 'novelread',
   version_code: '74532', version_name: '7.4.5.32',
@@ -40,6 +47,20 @@ function buildPayload(vid, contentType) {
     mixed_video_id_map: { [contentType]: [String(vid)] },
     dr_scene: 'preload',
   });
+}
+
+// 签名对 query 字节级敏感，需保持与上游 python urllib.parse.quote 一致的 ['!'*'()'] 编码
+function pythonUrlEncode(values) {
+  return Object.entries(values).map(([key, value]) => {
+    const encode = (item) => encodeURIComponent(String(item == null ? '' : item))
+      .replace(/[!'()]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `${encode(key)}=${encode(value)}`;
+  }).join('&');
+}
+
+// vid 超过 2^53 会被 JSON.parse 丢精度；先转成字符串再解析（同 hongguo-drama）
+function quoteLargeIds(text) {
+  return text.replace(/("(?:vid|series_id)"\s*:\s*)(-?\d{16,})(?=\s*[,}\]])/g, '$1"$2"');
 }
 
 function checkedVideoUrl(raw) {
@@ -123,15 +144,127 @@ function pickBestStream(model) {
   return best ? { best, streams } : null;
 }
 
+/** 从 entry.video_model（JSON 字符串或对象）解析出最佳片源，preload / video_tab 响应同构 */
+function bestFromEntry(entry, apiLabel, suffix) {
+  let model = entry?.video_model;
+  if (typeof model === 'string') {
+    try {
+      model = JSON.parse(model);
+    } catch (_) {
+      throw new Error(`${apiLabel} 响应 video_model 解析失败${suffix}`);
+    }
+  }
+  if (!model || typeof model !== 'object') {
+    throw new Error(`${apiLabel} 响应缺少 video_model${suffix}`);
+  }
+  const picked = pickBestStream(model);
+  if (!picked) {
+    throw new Error(`${apiLabel} video_model 中没有可用的片源${suffix}`);
+  }
+  return picked;
+}
+
 /**
- * 用注册设备身份 + 纯 JS v5 签名请求 preload 接口，返回最佳片源。
+ * video_tab 路线（player 签名）：GET reading/bookapi/video_tab/multi_video_model/v1。
+ * 空响应视为身份被风控：重置并轮换设备档案后重试一次。
+ * @param {string|number} vid 分集 vid
+ */
+async function fetchPlayUrlViaVideoTab(vid) {
+  let lastError = null;
+  for (let attempt = 0; attempt < VIDEO_TAB_ATTEMPTS; attempt++) {
+    const identity = await getPlaybackDevice();
+    const values = {
+      aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
+      channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
+      os_version: '12', update_version_code: '74332',
+      iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+      video_id: String(vid), video_id_type: '0', device_level: '1',
+      need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
+      video_platform: '1024', source: '0', from_video_id: '',
+    };
+    const requestTicket = Date.now();
+    const khronos = Math.floor(requestTicket / 1000);
+    const query = pythonUrlEncode({ ...values, ts: String(khronos), _rticket: String(requestTicket) });
+    const signature = signPlayer({ query, body: null, ts: khronos });
+
+    const res = await axios.get(`${VIDEO_TAB_API}?${query}`, {
+      headers: {
+        'User-Agent': PLAYER_UA,
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'x-ss-req-ticket': signature['x-ss-req-ticket'],
+        'sdk-version': '2',
+        'x-xs-from-web': '0',
+        'passport-sdk-version': '5051452',
+        'x-ss-dp': '8662',
+        'x-khronos': signature['x-khronos'],
+        'x-ladon': signature['x-ladon'],
+        'x-argus': signature['x-argus'],
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      timeout: 15000,
+      maxRedirects: 0,
+      responseType: 'arraybuffer',
+      transformResponse: [(d) => d],
+      validateStatus: () => true,
+    });
+    const buf = Buffer.from(res.data || []);
+    const logid = res.headers && res.headers['x-tt-logid'];
+    const suffix = logid ? ' logid=' + logid : '';
+    if (res.status >= 300 && res.status < 400) {
+      throw Object.assign(new Error(`video_tab 接口返回重定向（HTTP ${res.status}）${suffix}`), { status: res.status });
+    }
+    if (res.status !== 200) {
+      throw Object.assign(new Error(`video_tab 接口 HTTP ${res.status}${suffix}`), { status: res.status });
+    }
+    if (!buf.length) {
+      lastError = Object.assign(new Error(`video_tab 接口返回空响应（HTTP 200，0 字节）${suffix}`), { emptyResponse: true });
+      if (attempt < VIDEO_TAB_ATTEMPTS - 1) {
+        log.warn('[Play] video_tab 空响应，轮换设备档案后重试');
+        resetPlaybackDevice();
+        continue;
+      }
+      throw lastError;
+    }
+    let json;
+    try {
+      json = JSON.parse(quoteLargeIds(buf.toString('utf8')));
+    } catch (_) {
+      throw new Error(`video_tab 接口响应不是合法 JSON（HTTP 200，${buf.length} 字节）${suffix}`);
+    }
+    const code = Number(json?.code ?? json?.Code ?? -1);
+    if (code !== 0) {
+      throw new Error(`video_tab 接口业务失败 code=${json?.code} ${json?.message || ''}${suffix}`);
+    }
+    const entry = json?.data?.video_model_data?.[String(vid)];
+    const { best, streams } = bestFromEntry(entry, 'video_tab', suffix);
+    log.info(`[Play] vid=${vid} video_tab 片源: ${best.definition || '?'} ${best.codec || '?'} spade=${best.spadeA ? 'yes' : 'no'}`);
+    return {
+      url: best.url,
+      spadeA: best.spadeA,
+      codec: best.codec,
+      definition: best.definition,
+      expiry: entry?.expire_time,
+      source: 'video_tab',
+      streams,
+    };
+  }
+  throw lastError || new Error('video_tab 接口取源失败');
+}
+
+/**
+ * preload 路线（纯 JS v5 签名）：用注册设备身份请求 preload 接口，返回最佳片源。
  * @param {string|number} vid 分集 vid
  * @param {string} contentType 内容类型（默认 '1004'）
  */
 async function fetchPlayUrlViaPreload(vid, contentType = '1004') {
   const identity = await getPlaybackDevice();
+  const fp = identityProfileParams(identity);
   const values = {
     ...PRELOAD_PROFILE,
+    device_type: fp.device_type,
+    device_brand: fp.device_brand,
+    os_version: fp.os_version,
+    os_api: fp.os_api,
     iid: identity.iid,
     cdid: identity.cdid,
     device_id: identity.device_id,
@@ -174,22 +307,8 @@ async function fetchPlayUrlViaPreload(vid, contentType = '1004') {
     throw new Error(`preload 接口业务失败 code=${json?.code} ${json?.message || ''}${logid ? ' logid=' + logid : ''}`);
   }
   const entry = json?.data?.[String(vid)];
-  let model = entry?.video_model;
-  if (typeof model === 'string') {
-    try {
-      model = JSON.parse(model);
-    } catch (_) {
-      throw new Error('video_model 解析失败');
-    }
-  }
-  if (!model || typeof model !== 'object') {
-    throw new Error(`preload 响应缺少 video_model${logid ? ' logid=' + logid : ''}`);
-  }
-  const picked = pickBestStream(model);
-  if (!picked) {
-    throw new Error(`video_model 中没有可用的片源${logid ? ' logid=' + logid : ''}`);
-  }
-  const { best, streams } = picked;
+  const suffix = logid ? ' logid=' + logid : '';
+  const { best, streams } = bestFromEntry(entry, 'preload', suffix);
   log.info(`[Play] vid=${vid} preload 片源: ${best.definition || '?'} ${best.codec || '?'} spade=${best.spadeA ? 'yes' : 'no'}`);
   return {
     url: best.url,
@@ -202,4 +321,4 @@ async function fetchPlayUrlViaPreload(vid, contentType = '1004') {
   };
 }
 
-module.exports = { fetchPlayUrlViaPreload, PRELOAD_PROFILE };
+module.exports = { fetchPlayUrlViaVideoTab, fetchPlayUrlViaPreload, PRELOAD_PROFILE };

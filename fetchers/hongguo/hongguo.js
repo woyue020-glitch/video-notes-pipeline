@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const log = require('./logger');
 const { getPlaybackDevice } = require('./playback-device');
-const { fetchPlayUrlViaPreload } = require('./preload-playback');
+const { fetchPlayUrlViaPreload, fetchPlayUrlViaVideoTab } = require('./preload-playback');
 const { fetchEpisodeListSigned } = require('./episode-list');
 
 const API = "https://api5-normal-sinfonlineb.fqnovel.com";
@@ -698,7 +698,17 @@ async function fetchFallbackModel(fallbackApi) {
  * 获取单集播放直链：先走新版 App 接口（需注册设备身份），失败再落到官网兜底。
  */
 async function fetchPlayUrlSingle(vid, sid) {
-  // 首选：preload 路线（纯 JS v5 签名，2026-12-01 起可用）
+  // 首选：video_tab 路线（player 签名，2026-12-20 起可用；同日离线 v5 签名全部 200+0）
+  try {
+    const tab = await fetchPlayUrlViaVideoTab(vid);
+    if (tab && tab.url) {
+      log.info(`[Play] vid=${vid} 直链来自 video_tab 接口: ${briefUrl(tab.url)} codec=${tab.codec || '?'} def=${tab.definition || '?'} spade=${tab.spadeA ? 'yes' : 'no'}`);
+      return tab;
+    }
+  } catch (e) {
+    log.warn(`[Play] vid=${vid} video_tab 接口失败: ${e.message}`);
+  }
+  // 其次：preload 路线（纯 JS v5 签名，2026-12-01 起可用，2026-12-20 起返回空响应）
   try {
     const preload = await fetchPlayUrlViaPreload(vid);
     if (preload && preload.url) {

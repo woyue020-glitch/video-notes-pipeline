@@ -1,24 +1,41 @@
 /**
- * 分集列表（签名版）：POST /novel/player/video_detail/v1，纯 JS v5 签名。
+ * 分集列表（签名版）：POST /novel/player/video_detail/v1。
  *
- * 请求形状取自 jackotom/hongguo-drama 的 videoDetailRequest()
- * （src/native/app-source.js，GPL-3.0-only），签名复用本目录 playback-v5.js。
- * 2026-12-01 实测：未签名的 detail 接口稳定 200+0，v5 签名后可返回完整分集列表。
+ * 2026-12-01 实测：未签名的 detail 接口稳定 200+0，需要注册设备身份 + 签名才能拿到分集列表。
+ * 2026-12-20 起单一「v5 签名 + 固定档案」路线也稳定 200+0，按 jackotom/hongguo-drama 10.0.3
+ * （GPL-3.0-only）src/native/app-source.js 的 videoDetailRequest / fetchAppEpisodeList 移植：
+ *  - 7 个边缘域名依次尝试，前 4 个用 player 签名（x-argus/x-ladon），后 3 个用纯 JS v5 签名；
+ *  - 空响应或业务 code=110001（身份风控拒绝）时重置设备身份并轮换设备档案，换域名换身份再试；
+ *  - 签名参数里的设备字段取自身份对应的档案（playback-device.identityProfileParams）。
  */
 const axios = require('axios');
 const { gzipSync } = require('zlib');
 const { signPlaybackV5 } = require('./playback-v5');
-const { getPlaybackDevice } = require('./playback-device');
-const { PRELOAD_PROFILE } = require('./preload-playback');
+const { signPlayer } = require('./playback-signature');
+const {
+  getPlaybackDevice,
+  resetPlaybackDevice,
+  identityProfileParams,
+} = require('./playback-device');
 const log = require('./logger');
 
 const DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/';
-const NETWORK_ATTEMPTS = 2;
-const NETWORK_RETRY_DELAY_MS = 500;
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const APP_DETAIL_EDGE_HOSTS = Object.freeze([
+  'api5-normal-sinfonlineb.fqnovel.com',
+  'api5-normal-sinfonlinea.fqnovel.com',
+  'api5-normal-sinfonlinec.fqnovel.com',
+  'api5-normal-hl.fqnovel.com',
+  'api5-normal-lf.fqnovel.com',
+  'api3-normal-hl.fqnovel.com',
+  'api3-normal-lq.fqnovel.com',
+]);
+const PLAYER_ATTEMPTS = 4; // 前 4 个域名用 player 签名，其余用 v5 签名
+const BUSINESS_RETRY_CODE = 110001; // 身份被风控拒绝：换身份可重试
+// 与上游 signedRoute 实际发出的 UA 对齐（player 分支固定 legacy UA，v5 分支 okhttp）
+const PLAYER_UA = 'com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
+const V5_UA = 'okhttp/4.12.0';
+const DETAIL_TOTAL_MS = 30000;
+const DETAIL_REQUEST_MS = 10000;
 
 function buildPayload(seriesId) {
   return JSON.stringify({
@@ -40,81 +57,131 @@ function quoteLargeIds(text) {
   return text.replace(/("(?:vid|series_id)"\s*:\s*)(-?\d{16,})(?=\s*[,}\]])/g, '$1"$2"');
 }
 
-// 仅当错误来自网络层（无 HTTP 状态、非空响应、非业务拒绝）时值得原地重试。
-function isRetryableNetworkError(e) {
-  return !e || (!e.status && !e.emptyResponse && !e.business);
+// 签名对 query 字节级敏感，需保持与上游 python urllib.parse.quote 一致的 ['!'*'()'] 编码
+function pythonUrlEncode(values) {
+  return Object.entries(values).map(([key, value]) => {
+    const encode = (item) => encodeURIComponent(String(item == null ? '' : item))
+      .replace(/[!'()]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `${encode(key)}=${encode(value)}`;
+  }).join('&');
 }
 
-/** 发送一次签名 detail 请求，返回解析后的 JSON。错误带 status/emptyResponse/business 分类。 */
-async function sendDetailRequest(sid, identity) {
-  const values = {
-    ...PRELOAD_PROFILE,
-    iid: identity.iid,
-    cdid: identity.cdid,
-    device_id: identity.device_id,
-  };
-  const body = gzipSync(Buffer.from(buildPayload(sid)));
-  const signed = signPlaybackV5({ base: DETAIL_API, values, body, now: Date.now(), field21: 312 });
+function detailUrlForHost(host) {
+  const parsed = new URL(DETAIL_API);
+  parsed.hostname = host;
+  return parsed.href;
+}
 
-  const res = await axios.post(signed.url, body, {
+function buildDetailValues(identity) {
+  const fp = identityProfileParams(identity);
+  return {
+    aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
+    update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
+    channel: 'update_64', device_platform: 'android', device_type: fp.device_type,
+    device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api, ac: 'wifi', language: 'zh',
+    host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+  };
+}
+
+/** 按认证方式组装 detail 请求（player = x-argus/x-ladon 查询串签名，v5 = 纯 JS v5 签名） */
+function buildDetailRequest(hostUrl, identity, auth, body) {
+  const values = buildDetailValues(identity);
+  if (auth === 'player') {
+    const requestTicket = Date.now();
+    const khronos = Math.floor(requestTicket / 1000);
+    const query = pythonUrlEncode({ ...values, ts: String(khronos), _rticket: String(requestTicket) });
+    const signature = signPlayer({ query, body, ts: khronos });
+    return {
+      url: `${hostUrl}?${query}`,
+      headers: {
+        'User-Agent': PLAYER_UA,
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'x-ss-req-ticket': signature['x-ss-req-ticket'],
+        'sdk-version': '2',
+        'x-xs-from-web': '0',
+        'passport-sdk-version': '5051452',
+        'x-ss-dp': '8662',
+        'x-khronos': signature['x-khronos'],
+        'x-ladon': signature['x-ladon'],
+        'x-argus': signature['x-argus'],
+        'x-ss-stub': signature['x-ss-stub'],
+        'Content-Type': 'application/json; charset=UTF-8',
+        'Content-Encoding': 'gzip',
+      },
+    };
+  }
+  const signed = signPlaybackV5({ base: hostUrl, values, body, now: Date.now(), field21: 312 });
+  return {
+    url: signed.url,
     headers: {
-      'User-Agent': 'okhttp/4.12.0',
+      ...signed.headers,
+      'User-Agent': V5_UA,
       Accept: 'application/json',
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Encoding': 'gzip',
-      ...signed.headers,
     },
-    timeout: 20000,
-    maxRedirects: 0,
-    responseType: 'arraybuffer',
-    transformResponse: [(d) => d],
-    validateStatus: () => true,
-  });
+  };
+}
+
+function classifyRetryableNetworkError(e) {
+  return ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'ERR_NETWORK']
+    .includes(String(e?.code || ''));
+}
+
+/** 发送一次 detail 请求。错误带 retryable/emptyResponse/business/businessCode/status 分类。 */
+async function sendDetailRequest(hostUrl, identity, auth, sid, timeoutMs) {
+  const body = gzipSync(Buffer.from(buildPayload(sid)));
+  const req = buildDetailRequest(hostUrl, identity, auth, body);
+  let res;
+  try {
+    res = await axios.post(req.url, body, {
+      headers: req.headers,
+      timeout: timeoutMs,
+      maxRedirects: 0,
+      responseType: 'arraybuffer',
+      transformResponse: [(d) => d],
+      validateStatus: () => true,
+    });
+  } catch (e) {
+    throw Object.assign(new Error(`detail 请求网络错误（${e.code || e.message}）`), {
+      code: e.code,
+      retryable: classifyRetryableNetworkError(e),
+    });
+  }
   const buf = Buffer.from(res.data || []);
   const logid = res.headers && res.headers['x-tt-logid'];
   const suffix = logid ? ' logid=' + logid : '';
   if (res.status >= 300 && res.status < 400) {
-    throw Object.assign(new Error(`detail 接口返回重定向（HTTP ${res.status}）${suffix}`), { status: res.status });
+    throw Object.assign(new Error(`detail 接口返回重定向（HTTP ${res.status}）${suffix}`), { status: res.status, retryable: false });
   }
   if (res.status !== 200) {
-    throw Object.assign(new Error(`detail 接口 HTTP ${res.status}${suffix}`), { status: res.status });
+    throw Object.assign(new Error(`detail 接口 HTTP ${res.status}${suffix}`), {
+      status: res.status,
+      retryable: res.status >= 500 && res.status <= 599,
+    });
   }
   if (!buf.length) {
-    throw Object.assign(new Error(`detail 接口返回空响应（HTTP 200，0 字节）${suffix}`), { emptyResponse: true });
+    throw Object.assign(new Error(`detail 接口返回空响应（HTTP 200，0 字节）${suffix}`), { emptyResponse: true, retryable: true });
   }
 
   let json;
   try {
     json = JSON.parse(quoteLargeIds(buf.toString('utf8')));
   } catch (_) {
-    throw new Error(`detail 接口响应不是合法 JSON（HTTP 200，${buf.length} 字节）${suffix}`);
+    throw Object.assign(new Error(`detail 接口响应不是合法 JSON（HTTP 200，${buf.length} 字节）${suffix}`), { retryable: false });
   }
-  if (Number(json?.code ?? json?.Code ?? -1) !== 0) {
+  const code = Number(json?.code ?? json?.Code ?? -1);
+  if (code !== 0) {
     throw Object.assign(
       new Error(`detail 接口业务失败 code=${json?.code} ${json?.message || ''}${suffix}`),
-      { business: true },
+      { business: true, businessCode: code, retryable: code === BUSINESS_RETRY_CODE },
     );
   }
-  return { json, suffix };
-}
-
-async function sendDetailWithRetry(sid, identity) {
-  let lastError = null;
-  for (let attempt = 0; attempt < NETWORK_ATTEMPTS; attempt++) {
-    try {
-      return await sendDetailRequest(sid, identity);
-    } catch (e) {
-      lastError = e;
-      if (!isRetryableNetworkError(e) || attempt === NETWORK_ATTEMPTS - 1) throw e;
-      log.warn(`[List] detail 请求网络失败（${e.code || e.message}），${NETWORK_RETRY_DELAY_MS}ms 后重试`);
-      await sleep(NETWORK_RETRY_DELAY_MS);
-    }
-  }
-  throw lastError || new Error('detail 请求失败');
+  return { json, suffix, auth };
 }
 
 /**
- * 用注册设备身份 + 纯 JS v5 签名请求分集列表。
+ * 用注册设备身份 + 签名请求分集列表（边缘域名轮询 + 签名方式轮换 + 设备档案轮换）。
  * @param {string|number} seriesId
  * @returns {Promise<{series_id:string, series_title:string, cover:string, total:number,
  *   episodes:Array<{vid:string, vid_index:number, title:string, series_id:string,
@@ -124,18 +191,28 @@ async function fetchEpisodeListSigned(seriesId) {
   const sid = String(seriesId || '');
   if (!/^\d{1,30}$/.test(sid)) throw new Error('剧集编号无效');
 
-  const identity = await getPlaybackDevice();
-  let result;
-  try {
-    result = await sendDetailWithRetry(sid, identity);
-  } catch (e) {
-    // 空响应通常意味着设备身份被拒：续期一次再试（与旧 fetchDetailViaApp 的恢复逻辑一致）。
-    if (!e.emptyResponse) throw e;
-    const renewed = await getPlaybackDevice(identity);
-    if (renewed === identity) throw e;
-    result = await sendDetailWithRetry(sid, renewed);
+  const deadline = Date.now() + DETAIL_TOTAL_MS;
+  let result = null;
+  let lastError = null;
+  for (let attempt = 0; attempt < APP_DETAIL_EDGE_HOSTS.length; attempt++) {
+    if (Date.now() >= deadline) break;
+    const identity = await getPlaybackDevice();
+    const host = APP_DETAIL_EDGE_HOSTS[attempt];
+    const auth = attempt < PLAYER_ATTEMPTS ? 'player' : 'v5';
+    const timeoutMs = Math.max(1000, Math.min(DETAIL_REQUEST_MS, deadline - Date.now()));
+    try {
+      result = await sendDetailRequest(detailUrlForHost(host), identity, auth, sid, timeoutMs);
+      break;
+    } catch (e) {
+      lastError = e;
+      // 身份被网关/风控拒绝：重置并轮换设备档案，下一个域名换新身份再试
+      if (e.emptyResponse || e.businessCode === BUSINESS_RETRY_CODE) resetPlaybackDevice();
+      if (!e.retryable) throw e;
+      log.warn(`[List] ${host}（${auth}）失败: ${e.message}，换下一个入口重试`);
+    }
   }
-  const { json, suffix } = result;
+  if (!result) throw lastError || new Error('detail 接口请求超时（未及尝试任何入口）');
+  const { json, suffix, auth: usedAuth } = result;
 
   const data = json.data || {};
   const vd = data.video_data || (data[sid] && data[sid].video_data) || data[sid] || {};
@@ -173,7 +250,7 @@ async function fetchEpisodeListSigned(seriesId) {
     throw new Error(`detail 分集列表不完整（接口声明 ${declared} 集，解析到 ${episodes.length} 集）${suffix}`);
   }
 
-  log.info(`[List] 《${seriesTitle}》共 ${episodes.length} 集（v5 签名）`);
+  log.info(`[List] 《${seriesTitle}》共 ${episodes.length} 集（${usedAuth} 签名）`);
   return {
     series_id: sid,
     series_title: seriesTitle,
