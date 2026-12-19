@@ -4,6 +4,7 @@
 #   CLEAN_API_BASE / OPENAI_BASE_URL
 #   CLEAN_API_MODEL / OPENAI_MODEL
 
+# 段名 [api] 或 [minimax] 都可以（[minimax] 与 1mp3tomd 的 config.ini 格式相同）
 [api]
 api_key =
 # OpenAI 兼容的 base URL（不要带 /chat/completions）

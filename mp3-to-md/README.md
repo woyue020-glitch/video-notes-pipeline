@@ -44,11 +44,14 @@ Transcript → cleaned Markdown through any OpenAI-compatible chat API
 code — choose one with `--template`, or drop your own `.md` into `prompts/`.
 
 ```bash
-cp config.ini.example config.ini        # fill in [api] api_key
+cp config.ini.example config.ini        # fill in api_key (config.ini is git-ignored)
 python3 clean_api.py out/transcript.txt                 # default: prompts/faithful.md
 python3 clean_api.py out/transcript.txt --template digest --out-dir notes/
 python3 clean_api.py --list-templates
 ```
+
+`config.ini` 的段名 `[api]` 或 `[minimax]` 都可以（`[minimax]` 与 1mp3tomd 的
+config.ini 格式相同，直接复制即可）。
 
 Templates in `prompts/`:
 
@@ -59,7 +62,7 @@ Templates in `prompts/`:
 
 `--template` 也可以传一个 `.md` 路径（自定义模板）。
 
-环境变量优先于 `config.ini`：`CLEAN_API_KEY` / `OPENAI_API_KEY`、
+环境变量优先于 `config.ini`：`CLEAN_API_KEY` / `OPENAI_API_KEY` / `MINIMAX_API_KEY`、
 `CLEAN_API_BASE` / `OPENAI_BASE_URL`、`CLEAN_API_MODEL` / `OPENAI_MODEL`。
 输出：`<stem>_cleaned.md`，默认写在输入文件旁边（或 `--out-dir`）。
 
