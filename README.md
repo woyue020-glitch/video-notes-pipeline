@@ -43,6 +43,9 @@ video-notes-pipeline/
     x/                          # patched muse-xkit (public, read-only, no login)
   mp3-to-md/
     transcribe_chunks.py        # shared transcription (faster-whisper, resumable)
+    clean_api.py                # transcript → cleaned Markdown via an OpenAI-compatible API
+    prompts/                    # prompt templates: faithful.md (default), digest.md (optional)
+    config.ini.example          # copy to config.ini (git-ignored) for the API key
     requirements.txt
     README.md
   docs/
@@ -96,6 +99,10 @@ python3 fetchers/x/scripts/xkit.py read <x-post-url>
 cd mp3-to-md && pip install -r requirements.txt
 python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
   --output-dir out --language zh --chunk-seconds 60
+
+# Clean into Markdown via an API (see mp3-to-md/README.md)
+cp mp3-to-md/config.ini.example mp3-to-md/config.ini   # fill in api_key
+python3 mp3-to-md/clean_api.py out/transcript.txt --template faithful
 ```
 
 ## Configuration
@@ -121,6 +128,19 @@ sessions. Each fetcher creates its profile dir on first run if it does
 not exist. YouTube needs your own logged-in YouTube session in Chromium;
 never commit a profile.
 
+### clean_api.py (API cleaning)
+
+`mp3-to-md/config.ini` (git-ignored; copy from `config.ini.example`) holds
+the chat API credentials. An `[api]` or `[minimax]` section both work
+(`api_key` / `base_url` / `model` / `stream` / `temperature` / `max_tokens`).
+Env vars take priority: `CLEAN_API_KEY` / `OPENAI_API_KEY` / `MINIMAX_API_KEY`,
+`CLEAN_API_BASE` / `OPENAI_BASE_URL`, `CLEAN_API_MODEL` / `OPENAI_MODEL`.
+Extra request headers: `extra_headers` (JSON) or `x_opencode_session` in
+config, `--header "NAME: VALUE"` on the command line, or `CLEAN_API_HEADERS` /
+`CLEAN_OPENCODE_SESSION` env (OpenCode Go uses
+`base_url = https://opencode.ai/zen/go/v1` plus `x-opencode-session`).
+Requests carry a browser User-Agent by default.
+
 ## Decoupling
 
 - Fetchers are independent modules. They share no code with each other;
@@ -130,6 +150,10 @@ never commit a profile.
 - `mp3-to-md/transcribe_chunks.py` is the single shared stage and takes
   any ffmpeg-decodable file; it never knows which platform the audio came
   from.
+- `mp3-to-md/clean_api.py` is optional and template-driven: the instructions
+  live in `mp3-to-md/prompts/*.md`, selected with `--template` (default
+  `faithful` — keep the wording and timestamps; `digest` is optional). It is
+  not tied to any provider or model.
 - The reading site is a separate project (Astro + Cloudflare Pages). The
   only coupling is the Markdown files it ingests.
 
