@@ -63,7 +63,7 @@ video-notes-pipeline/
 
 ```
 video link
-  → fetcher (per platform) → MP3 (or MP4 for kanpp.tv)
+  → fetcher (per platform) → audio (MP3; video containers are discarded)
   → transcribe_chunks.py --language zh → transcript.txt
   → clean_api.py --template <faithful|digest|...> → 原文 Markdown
   → to_note.py --platform ... --title ... --author ... --source ... → notes/<platform>/<标题>.md
@@ -113,7 +113,7 @@ cp mp3-to-md/config.ini.example mp3-to-md/config.ini   # fill in api_key
 python3 mp3-to-md/clean_api.py out/transcript.txt --template faithful
 
 # One-shot: link -> download -> transcribe -> clean -> note -> publish
-python3 run.py <url>          # Douyin or Xiaohongshu link
+python3 run.py <url>          # any supported link (see "One-shot: run.py")
 ```
 
 ## One-shot: run.py
