@@ -32,6 +32,7 @@ video-notes-pipeline/
   README.md                     # this file
   LICENSE                       # GPL-3.0
   .gitignore
+  run.py                        # one-shot: link -> download -> transcribe -> clean -> note -> publish
   fetchers/
     bilibili/                   # web service (bili_server.py + bili_fetch.js + index.html)
     douyin/                     # douyin_video_fetch.js (headless Chromium → MP4)
@@ -110,6 +111,9 @@ python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
 # Clean into Markdown via an API (see mp3-to-md/README.md)
 cp mp3-to-md/config.ini.example mp3-to-md/config.ini   # fill in api_key
 python3 mp3-to-md/clean_api.py out/transcript.txt --template faithful
+
+# One-shot: link -> download -> transcribe -> clean -> note -> publish
+python3 run.py <url>          # Douyin or Xiaohongshu link
 ```
 
 ## Configuration
