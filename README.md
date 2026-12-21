@@ -131,6 +131,11 @@ Expected on the sandbox: `/data/home/models/whisper-small`,
 `/data/home/whisper-venv`, `mp3-to-md/config.ini` (API key) and the site repo.
 Links are processed one at a time (fetchers use fixed CDP ports).
 
+Audio only: the Douyin fetcher's MP4 is converted to `audio.mp3` and the MP4 is
+deleted; the rest of the pipeline only needs the audio. Xiaohongshu uses a
+stable per-note dir (`/data/home/pipeline-jobs/xiaohongshu/<note_id>/`) and
+reuses an existing `audio.mp3` — if it is there, the download is skipped.
+
 May fail on:
 
 - Xiaohongshu: the page can hit a verification wall ("一直没拿到视频直链");

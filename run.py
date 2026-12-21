@@ -86,7 +86,12 @@ def fetch_douyin(url, work):
     files = list(work.glob("*.mp4"))
     if not files:
         raise SystemExit("douyin fetch gave no mp4")
-    return files[0], {
+    mp4 = files[0]
+    # 不需要视频，只要音频：抽出 audio.mp3 后把 mp4 删掉
+    audio = work / "audio.mp3"
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4), "-vn", "-ac", "1", "-ar", "16000", str(audio)], timeout=1200)
+    mp4.unlink()
+    return audio, {
         "id": str(info["aweme_id"]),
         "title": strip_tags(info.get("title", "")),
         "author": info.get("author", ""),
@@ -95,9 +100,7 @@ def fetch_douyin(url, work):
     }
 
 
-def fetch_xhs(url, work):
-    mp3 = work / "audio.mp3"
-    run(["node", "xhs_fetch.js", url, str(mp3)], cwd=XHS_DIR, timeout=900)
+def fetch_xhs(url, work_arg):
     out = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
     meta = {}
     for line in out.splitlines():
@@ -107,6 +110,13 @@ def fetch_xhs(url, work):
     href = meta.get("href") or url
     m = re.search(r"(?:item|explore)/([0-9a-f]{24})", href)
     nid = m.group(1) if m else datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    work = work_arg or (JOBS / "xiaohongshu" / nid)
+    work.mkdir(parents=True, exist_ok=True)
+    mp3 = work / "audio.mp3"
+    if mp3.is_file() and mp3.stat().st_size > 0:
+        print("reuse existing audio:", mp3)
+    else:
+        run(["node", "xhs_fetch.js", url, str(mp3)], cwd=XHS_DIR, timeout=900)
     title = (meta.get("title") or "").strip()
     title = re.sub(r"\s*[-\u2013\u2014|]\s*(rednote|\u5c0f\u7ea2\u4e66)\s*$", "", title, flags=re.I).strip()
     if not title or "\u6caaICP\u5907" in title:
@@ -192,19 +202,18 @@ def main():
     args = ap.parse_args()
 
     platform = detect(args.url)
-    work = Path(args.work_dir) if args.work_dir else None
-    if work is None:
-        work = JOBS / platform
-        work = work / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-
+    work_arg = Path(args.work_dir) if args.work_dir else None
     log(f"platform: {platform}")
-    work.mkdir(parents=True, exist_ok=True)
 
     log("1/5 download")
     if platform == "douyin":
+        work = work_arg or (JOBS / "douyin" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+        work.mkdir(parents=True, exist_ok=True)
         media, meta = fetch_douyin(args.url, work)
     else:
-        media, meta = fetch_xhs(args.url, work)
+        # 小红书：work 目录固定为 JOBS/xiaohongshu/<note_id>；已有 audio.mp3 就直接复用，不再重复下载
+        media, meta = fetch_xhs(args.url, work_arg)
+        work = media.parent
     meta["duration"] = probe_duration(media)
     print("media:", media)
     print("meta:", json.dumps(meta, ensure_ascii=False))
