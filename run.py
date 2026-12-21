@@ -332,28 +332,32 @@ def main():
     ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
     args = ap.parse_args()
 
-    platform = detect(args.url)
+    m_ep = re.search(r"#ep=(\d+)", args.url)
+    url = args.url.split("#", 1)[0]
+    ep = int(m_ep.group(1)) if m_ep else args.ep
+
+    platform = detect(url)
     work_arg = Path(args.work_dir) if args.work_dir else None
-    log(f"platform: {platform}")
+    log(f"platform: {platform}" + (f" ep={ep}" if platform in ("kanpp", "hongguo") else ""))
 
     log("1/5 download")
     if platform == "xiaohongshu":
         # 小红书：work 目录固定为 JOBS/xiaohongshu/<note_id>；已有 audio.mp3 就直接复用，不再重复下载
-        media, meta = fetch_xhs(args.url, work_arg)
+        media, meta = fetch_xhs(url, work_arg)
         work = media.parent
     else:
         work = work_arg or (JOBS / platform / datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
         work.mkdir(parents=True, exist_ok=True)
         if platform == "douyin":
-            media, meta = fetch_douyin(args.url, work)
+            media, meta = fetch_douyin(url, work)
         elif platform == "bilibili":
-            media, meta = fetch_bilibili(args.url, work)
+            media, meta = fetch_bilibili(url, work)
         elif platform == "youtube":
-            media, meta = fetch_youtube(args.url, work)
+            media, meta = fetch_youtube(url, work)
         elif platform == "kanpp":
-            media, meta = fetch_kanpp(args.url, work, args.ep)
+            media, meta = fetch_kanpp(url, work, ep)
         elif platform == "hongguo":
-            media, meta = fetch_hongguo(args.url, work, args.ep)
+            media, meta = fetch_hongguo(url, work, ep)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     meta["duration"] = probe_duration(media)

@@ -122,7 +122,12 @@ python3 run.py <url>          # Douyin or Xiaohongshu link
 python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / kanpp / Hongguo link
 python3 run.py <url> --no-publish # stop before pushing to the site repo
 python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
+python3 run.py '<url>#ep=2'       # same, via the #ep=N fragment (what the web page sends)
 ```
+
+kanpp.tv / Hongguo are multi-step: search the series on the site → paste the
+series link → the page's 「选剧集」 button lists episodes (`/api/episodes` on
+the local server) → pick the episode → submit (the page appends `#ep=N`).
 
 Links may be wrapped in share text — paste the whole text; the web page and
 the server extract the URL with a regex.
