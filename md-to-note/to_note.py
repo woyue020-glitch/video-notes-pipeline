@@ -52,6 +52,40 @@ def load_template(name):
     return candidate.read_text(encoding="utf-8")
 
 
+COLOR_MARK = re.compile(r"==[^=\n]+?==|\{[vnr]:[^{}\n]+?\}")
+NUM_RE = re.compile(r"(?<![\d.:])[0-9]+(?:\.[0-9]+)?(?:%|％|万|亿|千|元|块|美元|刀|倍|K|k|年|个月|天|小时|分钟|岁|人|次|个)?(?![\d.:])")
+
+
+def _annotate_segment(seg):
+    return NUM_RE.sub(lambda m: "{n:" + m.group(0) + "}", seg)
+
+
+def annotate_numbers(text):
+    """Wrap bare numbers outside existing colour markup / headings as {n:…}."""
+    out, in_front = [], False
+    for idx, line in enumerate(text.splitlines()):
+        if idx == 0 and line.strip() == "---":
+            in_front = True
+            out.append(line)
+            continue
+        if in_front:
+            out.append(line)
+            if line.strip() == "---":
+                in_front = False
+            continue
+        if line.lstrip().startswith("#"):
+            out.append(line)
+            continue
+        res, pos = [], 0
+        for m in COLOR_MARK.finditer(line):
+            res.append(_annotate_segment(line[pos:m.start()]))
+            res.append(m.group(0))
+            pos = m.end()
+        res.append(_annotate_segment(line[pos:]))
+        out.append("".join(res))
+    return "\n".join(out)
+
+
 def safe_name(s):
     s = re.sub(r'[\\/:*?"<>|\r\n]+', " ", s or "").strip()
     return (s[:80] or "note")
@@ -93,6 +127,7 @@ def main():
 
     print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']}", file=sys.stderr)
     result = clean_api.call_api(user_text, prompt, cfg).strip()
+    result = annotate_numbers(result)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)
