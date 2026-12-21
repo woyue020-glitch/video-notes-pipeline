@@ -212,6 +212,16 @@ def inject_speakers_fm(result, mode, speakers):
     return result[:i] + add + result[i:]
 
 
+def fix_dialogue_blank_lines(text):
+    """Put a blank line before every `{s:…}` turn so markdown keeps turns apart."""
+    out = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("{s:") and out and out[-1].strip() != "" and not out[-1].lstrip().startswith("#"):
+            out.append("")
+        out.append(line)
+    return "\n".join(out)
+
+
 def safe_name(s):
     s = re.sub(r'[\\/:*?"<>|\r\n]+', " ", s or "").strip()
     return (s[:80] or "note")
@@ -262,6 +272,7 @@ def main():
     result = clean_api.call_api(user_text, prompt, cfg).strip()
     result = inject_speakers_fm(result, mode, speakers)
     result = annotate_rules(result)
+    result = fix_dialogue_blank_lines(result)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)
