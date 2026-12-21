@@ -126,6 +126,9 @@ def _annotate_line(line, highlight_idx=None):
     return "".join(out)
 
 
+PROTECT_RE = re.compile(r"!?\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]*`|https?://[^\s)\]>]+")
+
+
 def annotate_rules(text):
     """Add ==重点== / {v:动词} / {n:数字} / {r:风险} with plain rules (no model).
 
@@ -133,6 +136,14 @@ def annotate_rules(text):
     risk words, key words, length); annotate risk words, action verbs and
     numbers elsewhere in the section's lines. Headings and frontmatter are kept.
     """
+    saved = {}
+
+    def _prot(m):
+        k = chr(0xE000 + len(saved))
+        saved[k] = m.group(0)
+        return k
+
+    text = PROTECT_RE.sub(_prot, text)
     lines = text.splitlines()
     out = []
     in_front = False
@@ -176,7 +187,10 @@ def annotate_rules(text):
             continue
         section.append(idx)
     flush_section()
-    return "\n".join(out)
+    res = "\n".join(out)
+    for k, v in saved.items():
+        res = res.replace(k, v)
+    return res
 
 
 def classify_speakers(text, cfg):
