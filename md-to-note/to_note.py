@@ -52,18 +52,93 @@ def load_template(name):
     return candidate.read_text(encoding="utf-8")
 
 
-COLOR_MARK = re.compile(r"==[^=\n]+?==|\{[vnr]:[^{}\n]+?\}")
-NUM_RE = re.compile(r"(?<![\d.:])[0-9]+(?:\.[0-9]+)?(?:%|％|万|亿|千|元|块|美元|刀|倍|K|k|年|个月|天|小时|分钟|岁|人|次|个)?(?![\d.:])")
+# ---- deterministic colour annotation (no model) ----
+NUM_BODY = r"(?<![\d.:])[0-9]+(?:\.[0-9]+)?(?:%|％|万|亿|千|元|块|美元|刀|倍|K|k|年|个月|天|小时|分钟|岁|人|次|个)?(?![\d.:])"
+RISK_WORDS = ("千万别", "警惕", "风险", "骗局", "陷阱", "误区", "警告", "切记", "上当", "违法", "吃亏", "被坑")
+ACTION_VERBS = ("拉黑", "投递", "筛选", "谈判", "避开", "复盘", "压缩", "争取", "拒绝", "拆解",
+                "模仿", "复制", "练习", "砍掉", "聚焦", "规划", "记录", "对比", "验证", "测试",
+                "坚持", "培养", "报名", "转行", "跳槽", "涨薪", "砍价", "存钱", "攒钱", "止损",
+                "举报", "面试", "复盘", "省钱", "花钱", "攒下", "存下")
+KEY_WORDS = ("关键", "本质", "核心", "一定要", "真正", "结论", "重点", "秘诀", "区别", "记住", "最")
 
 
-def _annotate_segment(seg):
-    return NUM_RE.sub(lambda m: "{n:" + m.group(0) + "}", seg)
+def _alt(words):
+    return "|".join(re.escape(w) for w in sorted(set(words), key=len, reverse=True))
 
 
-def annotate_numbers(text):
-    """Wrap bare numbers outside existing colour markup / headings as {n:…}."""
-    out, in_front = [], False
-    for idx, line in enumerate(text.splitlines()):
+ANNOTATE_RE = re.compile(
+    f"(?P<r>{_alt(RISK_WORDS)})|(?P<v>{_alt(ACTION_VERBS)})|(?P<n>{NUM_BODY})"
+)
+
+
+def _annotate_plain(seg):
+    def rep(m):
+        if m.group("r") is not None:
+            return "{r:" + m.group("r") + "}"
+        if m.group("v") is not None:
+            return "{v:" + m.group("v") + "}"
+        return "{n:" + m.group("n") + "}"
+    return ANNOTATE_RE.sub(rep, seg)
+
+
+def _sentence_score(s):
+    sc = 0
+    if re.search(NUM_BODY, s):
+        sc += 2
+    if any(w in s for w in RISK_WORDS):
+        sc += 2
+    if any(w in s for w in KEY_WORDS):
+        sc += 1
+    if 8 <= len(s) <= 40:
+        sc += 1
+    return sc
+
+
+def _annotate_line(line, highlight_idx=None):
+    parts = [p for p in re.split(r"(?<=[。！？!?])", line) if p]
+    out = []
+    for pi, part in enumerate(parts):
+        if highlight_idx is not None and pi == highlight_idx:
+            core = part.strip()
+            lead = part[: len(part) - len(part.lstrip())]
+            out.append(lead + "==" + core + "==")
+        else:
+            out.append(_annotate_plain(part))
+    return "".join(out)
+
+
+def annotate_rules(text):
+    """Add ==重点== / {v:动词} / {n:数字} / {r:风险} with plain rules (no model).
+
+    Per `##` section: highlight the single best sentence (score from numbers,
+    risk words, key words, length); annotate risk words, action verbs and
+    numbers elsewhere in the section's lines. Headings and frontmatter are kept.
+    """
+    lines = text.splitlines()
+    out = []
+    in_front = False
+    section = []  # indices into `lines` for the current section body
+
+    def flush_section():
+        if not section:
+            return
+        cands = []
+        for li in section:
+            parts = [p for p in re.split(r"(?<=[。！？!?])", lines[li]) if p]
+            for pi, part in enumerate(parts):
+                core = part.strip()
+                if not (6 <= len(core) <= 50) or "=" in core or "{" in core or "}" in core:
+                    continue
+                sc = _sentence_score(core)
+                if sc >= 3:
+                    cands.append((sc, -abs(len(core) - 22), li, pi))
+        best = max(cands)[2:] if cands else None
+        for li in section:
+            hl = best[1] if best and best[0] == li else None
+            out.append(_annotate_line(lines[li], hl))
+        section.clear()
+
+    for idx, line in enumerate(lines):
         if idx == 0 and line.strip() == "---":
             in_front = True
             out.append(line)
@@ -74,15 +149,14 @@ def annotate_numbers(text):
                 in_front = False
             continue
         if line.lstrip().startswith("#"):
+            flush_section()
             out.append(line)
             continue
-        res, pos = [], 0
-        for m in COLOR_MARK.finditer(line):
-            res.append(_annotate_segment(line[pos:m.start()]))
-            res.append(m.group(0))
-            pos = m.end()
-        res.append(_annotate_segment(line[pos:]))
-        out.append("".join(res))
+        if not line.strip():
+            out.append(line)
+            continue
+        section.append(idx)
+    flush_section()
     return "\n".join(out)
 
 
@@ -127,7 +201,7 @@ def main():
 
     print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']}", file=sys.stderr)
     result = clean_api.call_api(user_text, prompt, cfg).strip()
-    result = annotate_numbers(result)
+    result = annotate_rules(result)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)
