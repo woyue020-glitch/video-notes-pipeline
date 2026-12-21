@@ -116,6 +116,29 @@ python3 mp3-to-md/clean_api.py out/transcript.txt --template faithful
 python3 run.py <url>          # Douyin or Xiaohongshu link
 ```
 
+## One-shot: run.py
+
+```bash
+python3 run.py <url>              # Douyin or Xiaohongshu link
+python3 run.py <url> --no-publish # stop before pushing to the site repo
+```
+
+Does the whole chain: fetch -> transcribe -> clean_api.py (faithful) ->
+to_note.py -> copies the note into the site repo
+(`/data/home/shipin-biji-repo/src/content/notes/`) and pushes (auto-deploy).
+
+Expected on the sandbox: `/data/home/models/whisper-small`,
+`/data/home/whisper-venv`, `mp3-to-md/config.ini` (API key) and the site repo.
+Links are processed one at a time (fetchers use fixed CDP ports).
+
+May fail on:
+
+- Xiaohongshu: the page can hit a verification wall ("一直没拿到视频直链");
+  retry, or reuse an already-downloaded `audio.mp3` — the remaining steps only
+  need the audio.
+- Douyin: needs the logged-in Chromium profile in the sandbox.
+- Sandbox suspended: wake/resume it first (the local web helper does this).
+
 ## Configuration
 
 Every fetcher reads its Chrome profile dir and CDP port from environment
