@@ -110,6 +110,8 @@ def load_config():
             raise SystemExit("CLEAN_API_HEADERS is not valid JSON")
     if os.environ.get("CLEAN_OPENCODE_SESSION", "").strip():
         cfg["headers"]["x-opencode-session"] = os.environ["CLEAN_OPENCODE_SESSION"].strip()
+    if os.environ.get("CLEAN_THINK", "").strip().lower() in ("1", "yes", "true", "on"):
+        cfg["think"] = True
     return cfg
 
 

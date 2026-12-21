@@ -222,6 +222,21 @@ def fix_dialogue_blank_lines(text):
     return "\n".join(out)
 
 
+def apply_corrections(text):
+    """Deterministic pre-corrections from corrections.txt (`wrong => right`)."""
+    f = HERE / "corrections.txt"
+    if not f.is_file():
+        return text
+    for line in f.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=>" not in line:
+            continue
+        wrong, right = [x.strip() for x in line.split("=>", 1)]
+        if wrong:
+            text = text.replace(wrong, right)
+    return text
+
+
 def safe_name(s):
     s = re.sub(r'[\\/:*?"<>|\r\n]+', " ", s or "").strip()
     return (s[:80] or "note")
@@ -266,6 +281,7 @@ def main():
         meta["layout"] = "dialogue"
 
     prompt = load_template(args.template)
+    text = apply_corrections(text)
     user_text = "元数据：\n" + json.dumps(meta, ensure_ascii=False) + "\n\n正文：\n" + text
 
     print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']}", file=sys.stderr)
