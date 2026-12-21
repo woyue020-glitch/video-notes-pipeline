@@ -63,6 +63,7 @@ def load_config():
         "temperature": 0.3,
         "max_tokens": 32768,
         "headers": {},
+        "think": False,   # MiniMax: thinking disabled by default (fast; huge <think> on noisy ASR otherwise)
     }
     if CONFIG_PATH.exists():
         cp = configparser.ConfigParser()
@@ -87,6 +88,8 @@ def load_config():
             oc_session = sec.get("x_opencode_session", "").strip()
             if oc_session:
                 cfg["headers"]["x-opencode-session"] = oc_session
+            if sec.get("think") is not None:
+                cfg["think"] = sec.get("think", "no").strip().lower() in ("yes", "true", "1", "on")
 
     for key in ("CLEAN_API_KEY", "OPENAI_API_KEY", "MINIMAX_API_KEY"):
         if os.environ.get(key, "").strip():
@@ -197,6 +200,8 @@ def call_api(text, system_prompt, cfg):
     }
     if cfg["stream"]:
         payload["stream_options"] = {"include_usage": True}
+    if not cfg.get("think", False):
+        payload["thinking"] = {"type": "disabled"}
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
@@ -252,6 +257,35 @@ def _nonstream(req):
     return content.strip()
 
 
+def split_chunks(text, limit):
+    """Split long input into chunks at timestamp/heading block boundaries.
+
+    MiniMax-M3 spends a lot of its max_tokens budget on <think>; a 6k-char
+    transcript can exhaust it without ever writing the answer. Cleaning in
+    ~2-3k-char chunks keeps each call fast and bounded.
+    """
+    if not limit or len(text) <= limit:
+        return [text]
+    blocks, cur = [], []
+    for ln in text.splitlines():
+        if (ln.startswith("## ") or ln.startswith("[")) and cur:
+            blocks.append("\n".join(cur))
+            cur = []
+        cur.append(ln)
+    if cur:
+        blocks.append("\n".join(cur))
+    chunks, buf = [], ""
+    for b in blocks:
+        if buf and len(buf) + 1 + len(b) > limit:
+            chunks.append(buf)
+            buf = b
+        else:
+            buf = buf + ("\n" if buf else "") + b
+    if buf:
+        chunks.append(buf)
+    return chunks or [text]
+
+
 # ---------------- 主流程 ----------------
 def collect_inputs(target):
     p = Path(target)
@@ -273,6 +307,9 @@ def main():
     ap.add_argument("--temperature", type=float, default=None)
     ap.add_argument("--max-tokens", type=int, default=None)
     ap.add_argument("--no-stream", action="store_true", help="disable streaming")
+    ap.add_argument("--think", action="store_true", help="let the model think (default: thinking disabled)")
+    ap.add_argument("--chunk-chars", type=int, default=2500,
+                    help="split longer inputs into chunks of about this many chars, clean each, join (0 = off)")
     ap.add_argument("--header", action="append", default=[], metavar="NAME: VALUE", help="extra request header (repeatable)")
     ap.add_argument("--list-templates", action="store_true", help="list available templates and exit")
     args = ap.parse_args()
@@ -293,6 +330,8 @@ def main():
         cfg["max_tokens"] = args.max_tokens
     if args.no_stream:
         cfg["stream"] = False
+    if args.think:
+        cfg["think"] = True
     for h in args.header:
         if ":" in h:
             k, v = h.split(":", 1)
@@ -318,19 +357,34 @@ def main():
         if not text:
             print(f"[{i}/{len(inputs)}] {src.name}: empty, skipped", file=sys.stderr)
             continue
-        print(f"[{i}/{len(inputs)}] {src.name} ({len(text)} chars)", file=sys.stderr)
+        chunks = split_chunks(text, args.chunk_chars)
+        print(f"[{i}/{len(inputs)}] {src.name} ({len(text)} chars, {len(chunks)} chunk(s))", file=sys.stderr)
         t0 = time.time()
-        try:
-            result = call_api(text, system_prompt, cfg)
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "ignore")
-            print(f"\n[API error] HTTP {e.code}: {body[:500]}", file=sys.stderr)
+        parts = []
+        err = False
+        for ci, chunk in enumerate(chunks, 1):
+            if len(chunks) > 1:
+                print(f"  [chunk {ci}/{len(chunks)}] {len(chunk)} chars", file=sys.stderr)
+            try:
+                part = call_api(chunk, system_prompt, cfg)
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", "ignore")
+                print(f"\n[API error] HTTP {e.code}: {body[:500]}", file=sys.stderr)
+                err = True
+                break
+            except urllib.error.URLError as e:
+                print(f"\n[network error] {e.reason}", file=sys.stderr)
+                err = True
+                break
+            if not part.strip():
+                print(f"\n[empty result] chunk {ci}/{len(chunks)}: API returned no content", file=sys.stderr)
+                err = True
+                break
+            parts.append(part.strip())
+        if err:
             failed += 1
             continue
-        except urllib.error.URLError as e:
-            print(f"\n[network error] {e.reason}", file=sys.stderr)
-            failed += 1
-            continue
+        result = "\n\n".join(parts)
         if not result.strip():
             print(f"\n[empty result] {src.name}: API returned no content", file=sys.stderr)
             failed += 1
