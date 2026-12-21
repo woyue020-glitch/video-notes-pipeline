@@ -27,8 +27,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.error('usage: node xhs_fetch.js <noteUrl> <outMp3> [--headed]');
     process.exit(2);
   }
-  const noteIdMatch = noteUrl.match(/(?:item|explore)\/([0-9a-f]{24})/);
+  // The redirect URL carries the inner note URL URL-encoded (item%2F…,
+  // xsec_token%3D…), so decode before extracting the noteId / token.
+  let decodedUrl = noteUrl;
+  try { decodedUrl = decodeURIComponent(noteUrl); } catch {}
+  const noteIdMatch = decodedUrl.match(/(?:item|explore)\/([0-9a-f]{24})/);
   const noteId = noteIdMatch ? noteIdMatch[1] : '';
+  // URL order (2026-12-05): try the DIRECT discovery URL first, then the
+  // given URL. The direct URL skips the login wrapper, which is what
+  // triggers 安全限制 300012 "IP at risk". The bare URL (no xsec_token)
+  // still hits 300031/300011, so a token is required for the direct URL.
+  const tokenMatch = decodedUrl.match(/[?&]xsec_token=([^&]+)/);
+  const xsecToken = tokenMatch ? tokenMatch[1] : '';
+  const isDirect = /xiaohongshu\.com\/discovery\/item\//.test(noteUrl);
+  let urlsToTry = [noteUrl];
+  if (noteId && xsecToken && !isDirect) {
+    const directUrl = `https://www.xiaohongshu.com/discovery/item/${noteId}?xsec_token=${encodeURIComponent(xsecToken)}&xsec_source=app_share`;
+    urlsToTry = [directUrl, noteUrl];
+    console.log(JSON.stringify({ directFirst: true, directUrl: directUrl.slice(0, 120) + '...' }));
+  }
 
   const chromeArgs = [
     ...(headed ? [] : ['--headless=new']),
@@ -68,109 +85,123 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         promise,
         sleep(ms).then(() => { throw new Error('TIMEOUT:' + label); }),
       ]);
-    console.log(JSON.stringify({ navigating: true }));
-    await Page.navigate({ url: noteUrl });
-    // loadEventFired sometimes never fires on this page — do not hang on it.
-    await Promise.race([Page.loadEventFired(), sleep(15000)]);
-    await sleep(4000);
-    console.log(JSON.stringify({ loaded: true }));
-    // Keep a much larger resource-timing buffer so the media URLs the
-    // player fetches are not evicted before the poll reads them.
-    try {
-      await Runtime.evaluate({ expression: 'try { performance.setResourceTimingBufferSize(2000); "buffer-ok"; } catch (e) { "buffer-fail:" + e.message; }', returnByValue: true });
-    } catch (e) { console.log(JSON.stringify({ bufferError: String(e.message).slice(0, 120) })); }
-
-    // screenshot for a login / verification wall check
-    try {
-      const shot = await withTimeout(Page.captureScreenshot({ format: 'png' }), 15000, 'screenshot');
-      fs.writeFileSync('/tmp/xhs-page.png', Buffer.from(shot.data, 'base64'));
-    } catch (e) { console.log(JSON.stringify({ shotError: String(e.message).slice(0, 120) })); }
-
-    // Poll for the video's direct play URL: media requests first, then the
-    // __INITIAL_STATE__ blob as a fallback. The <video> element itself only
-    // carries a blob: URL (MSE streaming), which ffmpeg cannot use.
-    let playUrl = '';
-    let title = '';
-    for (let i = 0; i < 90; i++) {
-      if (i % 10 === 0) console.log(JSON.stringify({ iter: i }));
-      // If the app bounced us off the note page (e.g. to a login page),
-      // go back to the note.
+    // Try one URL: navigate, then poll for the video's direct play URL.
+    // Returns { playUrl, title } or null if no play URL was found.
+    async function attempt(attemptUrl) {
+      console.log(JSON.stringify({ navigating: true }));
+      await Page.navigate({ url: attemptUrl });
+      // loadEventFired sometimes never fires on this page — do not hang on it.
+      await Promise.race([Page.loadEventFired(), sleep(15000)]);
+      await sleep(4000);
+      console.log(JSON.stringify({ loaded: true }));
+      // Keep a much larger resource-timing buffer so the media URLs the
+      // player fetches are not evicted before the poll reads them.
       try {
-        const hr = await withTimeout(
-          Runtime.evaluate({ expression: 'location.href', returnByValue: true }), 10000, 'href');
-        if (hr.result.value && noteId && !hr.result.value.includes(noteId)) {
-          console.log(JSON.stringify({ bouncedTo: hr.result.value }));
-          await Page.navigate({ url: noteUrl });
-          await Promise.race([Page.loadEventFired(), sleep(15000)]);
-          await sleep(4000);
+        await Runtime.evaluate({ expression: 'try { performance.setResourceTimingBufferSize(2000); "buffer-ok"; } catch (e) { "buffer-fail:" + e.message; }', returnByValue: true });
+      } catch (e) { console.log(JSON.stringify({ bufferError: String(e.message).slice(0, 120) })); }
+
+      // screenshot for a login / verification wall check
+      try {
+        const shot = await withTimeout(Page.captureScreenshot({ format: 'png' }), 15000, 'screenshot');
+        fs.writeFileSync('/tmp/xhs-page.png', Buffer.from(shot.data, 'base64'));
+      } catch (e) { console.log(JSON.stringify({ shotError: String(e.message).slice(0, 120) })); }
+
+      // Poll for the video's direct play URL: media requests first, then the
+      // __INITIAL_STATE__ blob as a fallback. The <video> element itself only
+      // carries a blob: URL (MSE streaming), which ffmpeg cannot use.
+      let playUrl = '';
+      let title = '';
+      for (let i = 0; i < 90; i++) {
+        if (i % 10 === 0) console.log(JSON.stringify({ iter: i }));
+        // If the app bounced us off the note page (e.g. to a login page),
+        // go back to the note.
+        try {
+          const hr = await withTimeout(
+            Runtime.evaluate({ expression: 'location.href', returnByValue: true }), 10000, 'href');
+          if (hr.result.value && noteId && !hr.result.value.includes(noteId)) {
+            console.log(JSON.stringify({ bouncedTo: hr.result.value }));
+            await Page.navigate({ url: attemptUrl });
+            await Promise.race([Page.loadEventFired(), sleep(15000)]);
+            await sleep(4000);
+            continue;
+          }
+        } catch (e) { console.log(JSON.stringify({ hrefError: String(e.message).slice(0, 120) })); }
+        let r;
+        try {
+          r = await withTimeout(Runtime.evaluate({
+            expression: `(() => {
+              try {
+                const videos = [...document.querySelectorAll('video')];
+                const v = videos.find(x => x.duration && x.duration > 5)
+                  || videos[videos.length - 1];
+                try { if (v && v.paused) v.play().catch(() => {}); } catch {}
+                const html = document.documentElement.innerHTML;
+                const hasInit = html.indexOf('__INITIAL_STATE__') !== -1;
+                let initVideo = [];
+                if (hasInit) {
+                  const seg = html.slice(html.indexOf('__INITIAL_STATE__'), html.indexOf('__INITIAL_STATE__') + 200000);
+                  const bs = String.fromCharCode(92);
+                  initVideo = [...new Set(seg.split('"').filter(p => p.indexOf('xhscdn') !== -1 && (p.indexOf('.mp4') !== -1 || p.indexOf('.m3u8') !== -1)))].slice(0, 10).map(s => s.split(bs + 'u002F').join('/').split(bs + '/').join('/'));
+                }
+                const res = performance.getEntriesByType('resource').map(e => e.name)
+                  .filter(u => !/\\.(js|css|json|png|jpg|jpeg|webp|svg|woff2?|ttf|ico)(\\?|#|$)/i.test(u))
+                  .filter(u => /rednotecdn|xhscdn|\\.mp4(\\?|#|$)|\\.m3u8|sns-video|stream\\//i.test(u));
+                return JSON.stringify({
+                  title: document.title,
+                  hasVideo: !!v, videoCount: videos.length,
+                  readyState: v ? v.readyState : -1,
+                  currentTime: v ? v.currentTime : -1, duration: v ? v.duration : -1,
+                  paused: v ? v.paused : true,
+                  hasInit, initVideo,
+                  rawCount: performance.getEntriesByType('resource').length,
+                  resources: res.slice(0, 50),
+                });
+              } catch (e) {
+                return JSON.stringify({ __error: String((e && e.message) || e) });
+              }
+            })()`,
+            returnByValue: true,
+          }), 10000, 'main');
+        } catch (e) {
+          console.log(JSON.stringify({ evalError: String((e && e.message) || e).slice(0, 200), iter: i }));
+          await sleep(1000);
           continue;
         }
-      } catch (e) { console.log(JSON.stringify({ hrefError: String(e.message).slice(0, 120) })); }
-      let r;
-      try {
-        r = await withTimeout(Runtime.evaluate({
-          expression: `(() => {
-            try {
-              const videos = [...document.querySelectorAll('video')];
-              const v = videos.find(x => x.duration && x.duration > 5)
-                || videos[videos.length - 1];
-              try { if (v && v.paused) v.play().catch(() => {}); } catch {}
-              const html = document.documentElement.innerHTML;
-              const hasInit = html.indexOf('__INITIAL_STATE__') !== -1;
-              let initVideo = [];
-              if (hasInit) {
-                const seg = html.slice(html.indexOf('__INITIAL_STATE__'), html.indexOf('__INITIAL_STATE__') + 200000);
-                const bs = String.fromCharCode(92);
-                initVideo = [...new Set(seg.split('"').filter(p => p.indexOf('xhscdn') !== -1 && (p.indexOf('.mp4') !== -1 || p.indexOf('.m3u8') !== -1)))].slice(0, 10).map(s => s.split(bs + 'u002F').join('/').split(bs + '/').join('/'));
-              }
-              const res = performance.getEntriesByType('resource').map(e => e.name)
-                .filter(u => !/\\.(js|css|json|png|jpg|jpeg|webp|svg|woff2?|ttf|ico)(\\?|#|$)/i.test(u))
-                .filter(u => /rednotecdn|xhscdn|\\.mp4(\\?|#|$)|\\.m3u8|sns-video|stream\\//i.test(u));
-              return JSON.stringify({
-                title: document.title,
-                hasVideo: !!v, videoCount: videos.length,
-                readyState: v ? v.readyState : -1,
-                currentTime: v ? v.currentTime : -1, duration: v ? v.duration : -1,
-                paused: v ? v.paused : true,
-                hasInit, initVideo,
-                rawCount: performance.getEntriesByType('resource').length,
-                resources: res.slice(0, 50),
-              });
-            } catch (e) {
-              return JSON.stringify({ __error: String((e && e.message) || e) });
-            }
-          })()`,
-          returnByValue: true,
-        }), 10000, 'main');
-      } catch (e) {
-        console.log(JSON.stringify({ evalError: String((e && e.message) || e).slice(0, 200), iter: i }));
+        const raw = r && r.result && r.result.value;
+        if (!raw) {
+          if (i % 5 === 4) console.log(JSON.stringify({ noRaw: true, iter: i, exc: r && r.exceptionDetails ? (r.exceptionDetails.text + ' | ' + (r.exceptionDetails.exception && r.exceptionDetails.exception.description || '')).slice(0, 300) : null }));
+          await sleep(1000);
+          continue;
+        }
+        const v = JSON.parse(raw);
+        if (v.__error) { console.log(JSON.stringify({ pageError: v.__error })); await sleep(1000); continue; }
+        title = v.title;
+        if (v.resources && v.resources.length) {
+          // The player fetches the media as a progressive MP4 on the
+          // rednote CDN (…/stream/…_258.mp4). Prefer a stream MP4; fall back
+          // to any MP4 / m3u8, then to the __INITIAL_STATE__ URLs.
+          const media = v.resources.find((u) => /stream\//i.test(u) && /\.mp4(\?|#|$)/i.test(u))
+            || v.resources.find((u) => /\.mp4(\?|#|$)/i.test(u))
+            || v.resources.find((u) => /\.m3u8/i.test(u));
+          if (media) { playUrl = media; break; }
+        }
+        if (v.initVideo && v.initVideo.length) { playUrl = v.initVideo[0]; break; }
+        if (i % 5 === 4) console.log(JSON.stringify({ waiting: true, title: v.title, hasVideo: v.hasVideo, readyState: v.readyState, currentTime: v.currentTime, duration: v.duration, paused: v.paused, hasInit: v.hasInit, rawCount: v.rawCount, resources: v.resources }));
         await sleep(1000);
-        continue;
       }
-      const raw = r && r.result && r.result.value;
-      if (!raw) {
-        if (i % 5 === 4) console.log(JSON.stringify({ noRaw: true, iter: i, exc: r && r.exceptionDetails ? (r.exceptionDetails.text + ' | ' + (r.exceptionDetails.exception && r.exceptionDetails.exception.description || '')).slice(0, 300) : null }));
-        await sleep(1000);
-        continue;
-      }
-      const v = JSON.parse(raw);
-      if (v.__error) { console.log(JSON.stringify({ pageError: v.__error })); await sleep(1000); continue; }
-      title = v.title;
-      if (v.resources && v.resources.length) {
-        // The player fetches the media as a progressive MP4 on the
-        // rednote CDN (…/stream/…_258.mp4). Prefer a stream MP4; fall back
-        // to any MP4 / m3u8, then to the __INITIAL_STATE__ URLs.
-        const media = v.resources.find((u) => /stream\//i.test(u) && /\.mp4(\?|#|$)/i.test(u))
-          || v.resources.find((u) => /\.mp4(\?|#|$)/i.test(u))
-          || v.resources.find((u) => /\.m3u8/i.test(u));
-        if (media) { playUrl = media; break; }
-      }
-      if (v.initVideo && v.initVideo.length) { playUrl = v.initVideo[0]; break; }
-      if (i % 5 === 4) console.log(JSON.stringify({ waiting: true, title: v.title, hasVideo: v.hasVideo, readyState: v.readyState, currentTime: v.currentTime, duration: v.duration, paused: v.paused, hasInit: v.hasInit, rawCount: v.rawCount, resources: v.resources }));
-      await sleep(1000);
+      if (!playUrl) return null;
+      return { playUrl, title };
     }
-    if (!playUrl) throw new Error('一直没拿到视频直链（可能有验证墙，见 /tmp/xhs-page.png）');
-    playUrl = playUrl.replace(/\\u002F/g, '/').replace(/&amp;/g, '&');
+
+    let result = null;
+    for (const url of urlsToTry) {
+      result = await attempt(url);
+      if (result) break;
+      console.log(JSON.stringify({ urlFailed: url.slice(0, 100) + '...', tryingNext: true }));
+    }
+    if (!result) throw new Error('一直没拿到视频直链（可能有验证墙，见 /tmp/xhs-page.png）');
+    let playUrl = result.playUrl.replace(/\\u002F/g, '/').replace(/&amp;/g, '&');
+    const title = result.title;
     console.log(JSON.stringify({ title, playUrl: playUrl.slice(0, 120) + '...' }));
 
     // Stream the play URL straight into ffmpeg: only the MP3 is written,
