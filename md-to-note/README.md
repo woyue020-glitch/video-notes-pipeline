@@ -17,3 +17,6 @@ python3 to_note.py <input.md> --meta meta.json --platform douyin
 - 输出：`../notes/<platform>/<title>.md`
 - 模板：`prompts/note.md`（`--template note`，或传任意 `.md` 路径）
 - API 配置：复用 `../mp3-to-md/config.ini`（或 `CLEAN_API_*` 环境变量）
+- 输出格式：YAML frontmatter（title / author / source / date / duration /
+  description / platform）+ 正文 `## mm:ss–mm:ss` 分段 —— 与笔记站
+  `shipin-biji` 的 `src/content/notes/*.md` 一致，可直接复制过去发布。

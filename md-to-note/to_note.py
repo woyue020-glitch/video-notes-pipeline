@@ -34,6 +34,11 @@ PROMPTS_DIR = HERE / "prompts"
 DEFAULT_TEMPLATE = "note"
 DEFAULT_OUT = HERE.parent / "notes"
 META_KEYS = ("title", "author", "source", "date", "duration", "description")
+PLATFORM_LABELS = {
+    "bilibili": "B站", "douyin": "抖音", "xiaohongshu": "小红书",
+    "youtube": "YouTube", "hongguo": "红果", "kanpp": "kanpp.tv",
+    "weixin": "视频号", "x": "X", "mixed": "服务器文件",
+}
 
 
 def load_template(name):
@@ -71,8 +76,9 @@ def main():
         raise SystemExit("input is empty")
 
     meta = {"title": src.stem, "author": "", "source": "", "date": "", "duration": "", "description": ""}
+    meta["platform"] = PLATFORM_LABELS.get(args.platform, args.platform)
     if args.meta:
-        meta.update({k: v for k, v in json.loads(Path(args.meta).read_text(encoding="utf-8")).items() if k in META_KEYS})
+        meta.update({k: v for k, v in json.loads(Path(args.meta).read_text(encoding="utf-8")).items() if k in META_KEYS + ("platform",)})
     for k in META_KEYS:
         v = getattr(args, k)
         if v is not None:
