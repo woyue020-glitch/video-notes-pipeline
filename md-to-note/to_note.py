@@ -179,6 +179,39 @@ def annotate_rules(text):
     return "\n".join(out)
 
 
+def classify_speakers(text, cfg):
+    """Small LLM call: monologue vs dialogue/multi + speaker names."""
+    try:
+        prompt = load_template("speakers")
+    except SystemExit:
+        return "monologue", []
+    try:
+        out = clean_api.call_api(text[:8000], prompt, cfg).strip()
+        m = re.search(r"\{.*\}", out, re.S)
+        d = json.loads(m.group(0)) if m else {}
+    except Exception as e:  # noqa: BLE001
+        print(f"[speakers] classify failed ({e}); treating as monologue", file=sys.stderr)
+        return "monologue", []
+    mode = d.get("mode") if d.get("mode") in ("monologue", "dialogue", "multi") else "monologue"
+    sp = [str(x).strip()[:20] for x in (d.get("speakers") or []) if str(x).strip()][:4]
+    if mode == "monologue":
+        sp = []
+    elif len(sp) < 2:
+        return "monologue", []
+    return mode, sp
+
+
+def inject_speakers_fm(result, mode, speakers):
+    """Add layout/speakers to the frontmatter (deterministic, not model-made)."""
+    if not speakers or not result.startswith("---"):
+        return result
+    i = result.find("\n---", 3)
+    if i == -1:
+        return result
+    add = "\nlayout: dialogue\nspeakers: " + json.dumps(speakers, ensure_ascii=False)
+    return result[:i] + add + result[i:]
+
+
 def safe_name(s):
     s = re.sub(r'[\\/:*?"<>|\r\n]+', " ", s or "").strip()
     return (s[:80] or "note")
@@ -211,15 +244,23 @@ def main():
         if v is not None:
             meta[k] = v
 
-    prompt = load_template(args.template)
-    user_text = "元数据：\n" + json.dumps(meta, ensure_ascii=False) + "\n\n正文：\n" + text
-
     cfg = clean_api.load_config()
     if not cfg["api_key"]:
         raise SystemExit("no API key: see ../mp3-to-md/config.ini or CLEAN_API_* env vars")
 
+    # 1) speaker structure (monologue vs dialogue) — small separate call
+    mode, speakers = classify_speakers(text, cfg)
+    print(f"[speakers] mode={mode} speakers={speakers}", file=sys.stderr)
+    if speakers:
+        meta["speakers"] = speakers
+        meta["layout"] = "dialogue"
+
+    prompt = load_template(args.template)
+    user_text = "元数据：\n" + json.dumps(meta, ensure_ascii=False) + "\n\n正文：\n" + text
+
     print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']}", file=sys.stderr)
     result = clean_api.call_api(user_text, prompt, cfg).strip()
+    result = inject_speakers_fm(result, mode, speakers)
     result = annotate_rules(result)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
