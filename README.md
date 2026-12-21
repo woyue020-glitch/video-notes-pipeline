@@ -119,9 +119,13 @@ python3 run.py <url>          # Douyin or Xiaohongshu link
 ## One-shot: run.py
 
 ```bash
-python3 run.py <url>              # Douyin or Xiaohongshu link
+python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / kanpp / Hongguo link
 python3 run.py <url> --no-publish # stop before pushing to the site repo
+python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
 ```
+
+Links may be wrapped in share text — paste the whole text; the web page and
+the server extract the URL with a regex.
 
 Does the whole chain: fetch -> transcribe -> clean_api.py (faithful) ->
 to_note.py -> copies the note into the site repo

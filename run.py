@@ -18,15 +18,22 @@ Result: notes/<platform>/<title>.md in the working dir, copied into
 import argparse
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DOUYIN_DIR = ROOT / "fetchers" / "douyin"
 XHS_DIR = ROOT / "fetchers" / "xiaohongshu"
+BILI_DIR = ROOT / "fetchers" / "bilibili"
+YT_DIR = ROOT / "fetchers" / "youtube"
+KANPP_DIR = ROOT / "fetchers" / "kanpp"
+HONGGUO_DIR = ROOT / "fetchers" / "hongguo"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -39,9 +46,9 @@ def log(msg):
     print(f"\n=== {msg}", flush=True)
 
 
-def run(cmd, cwd=None, timeout=None):
+def run(cmd, cwd=None, timeout=None, env=None):
     print("$", " ".join(str(c) for c in cmd), flush=True)
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
     if r.returncode != 0:
         sys.stderr.write((r.stderr or "")[-2000:] + "\n")
         raise SystemExit(f"command failed ({r.returncode}): {cmd[0]} {cmd[1] if len(cmd) > 1 else ''}")
@@ -78,8 +85,16 @@ def detect(url):
     u = url.strip()
     if "douyin.com" in u:
         return "douyin"
-    if "xhslink.com" in u or "xhslink.cn" in u or "xiaohongshu.com" in u:
+    if "xhslink.com" in u or "xhslink.cn" in u or "xiaohongshu.com" in u or "rednote.com" in u:
         return "xiaohongshu"
+    if "bilibili.com" in u or "b23.tv" in u:
+        return "bilibili"
+    if "youtube.com" in u or "youtu.be" in u:
+        return "youtube"
+    if "kanpp.tv" in u:
+        return "kanpp"
+    if "hongguoduanju.com" in u or "hongguo" in u:
+        return "hongguo"
     raise SystemExit(f"unsupported link: {u}")
 
 
@@ -163,6 +178,91 @@ def fetch_xhs(url, work_arg):
     }
 
 
+def http_json(url, timeout=20):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def to_mp3(src, dst):
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", str(dst)], timeout=1200)
+    src.unlink()
+
+
+def fetch_bilibili(url, work):
+    m4a = work / "audio.m4a"
+    run(["node", "bili_fetch.js", url, str(m4a)], cwd=BILI_DIR, timeout=1500)
+    audio = work / "audio.mp3"
+    to_mp3(m4a, audio)
+    m = re.search(r"(BV[0-9A-Za-z]{10})", url)
+    bvid = m.group(1) if m else "bilibili"
+    title, author = bvid, ""
+    try:
+        v = http_json("https://api.bilibili.com/x/web-interface/view?bvid=" + bvid).get("data") or {}
+        title = v.get("title") or title
+        author = (v.get("owner") or {}).get("name") or ""
+    except Exception:
+        pass
+    return audio, {"id": bvid, "title": strip_tags(title), "author": author, "source": url,
+                   "date": datetime.date.today().isoformat()}
+
+
+def fetch_youtube(url, work):
+    audio = work / "audio.mp3"
+    env = dict(os.environ)
+    if os.environ.get("YTDLP"):
+        pass
+    elif Path("/data/bin/yt-dlp").exists():
+        env["YTDLP"] = "/data/bin/yt-dlp"
+    run(["bash", "youtube_fetch.sh", url, str(audio)], cwd=YT_DIR, timeout=1800, env=env)
+    m = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", url)
+    vid = m.group(1) if m else "youtube"
+    title, author = "youtube " + vid, ""
+    try:
+        d = http_json("https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(url, safe=""))
+        title = d.get("title") or title
+        author = d.get("author_name") or ""
+    except Exception:
+        pass
+    return audio, {"id": vid, "title": strip_tags(title), "author": author, "source": url,
+                   "date": datetime.date.today().isoformat()}
+
+
+def fetch_kanpp(url, work, ep):
+    run([sys.executable, "kanpp_fetch.py", "--url", url, "--episode", str(ep), "--out-dir", str(work)],
+        cwd=KANPP_DIR, timeout=1800)
+    mp4s = sorted(work.glob("*.mp4"))
+    if not mp4s:
+        raise SystemExit("kanpp fetch gave no mp4")
+    audio = work / "audio.mp3"
+    to_mp3(mp4s[0], audio)
+    m = re.search(r"/tv/([^/?#]+)", url)
+    name = urllib.parse.unquote(m.group(1)) if m else "kanpp"
+    return audio, {"id": f"{name}-ep{ep}", "title": f"{name} 第{ep}集", "author": "", "source": url,
+                   "date": datetime.date.today().isoformat()}
+
+
+def fetch_hongguo(url, work, ep):
+    run(["node", "hongguo_fetch.js", url, "--ep", str(ep), "--out", str(work)], cwd=HONGGUO_DIR, timeout=1800)
+    mp3s = sorted(work.glob("ep*.mp3"))
+    if not mp3s:
+        raise SystemExit("hongguo fetch gave no mp3")
+    audio = work / "audio.mp3"
+    if mp3s[0] != audio:
+        mp3s[0].replace(audio)
+    meta = {}
+    mp = work / "meta.json"
+    if mp.exists():
+        try:
+            meta = json.loads(mp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+    title = meta.get("title") or meta.get("series_name") or f"红果 第{ep}集"
+    author = meta.get("author") or meta.get("series_author") or ""
+    return audio, {"id": str(meta.get("series_id") or "hongguo") + f"-ep{ep}", "title": strip_tags(title),
+                   "author": author, "source": url, "date": datetime.date.today().isoformat()}
+
+
 def transcribe(media, out_dir, total=0):
     out_dir.mkdir(parents=True, exist_ok=True)
     py = WHISPER_PY if WHISPER_PY.exists() else Path(sys.executable)
@@ -229,6 +329,7 @@ def main():
     ap.add_argument("url")
     ap.add_argument("--no-publish", action="store_true", help="do not push to the site repo")
     ap.add_argument("--work-dir", default=None)
+    ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
     args = ap.parse_args()
 
     platform = detect(args.url)
@@ -236,14 +337,25 @@ def main():
     log(f"platform: {platform}")
 
     log("1/5 download")
-    if platform == "douyin":
-        work = work_arg or (JOBS / "douyin" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
-        work.mkdir(parents=True, exist_ok=True)
-        media, meta = fetch_douyin(args.url, work)
-    else:
+    if platform == "xiaohongshu":
         # 小红书：work 目录固定为 JOBS/xiaohongshu/<note_id>；已有 audio.mp3 就直接复用，不再重复下载
         media, meta = fetch_xhs(args.url, work_arg)
         work = media.parent
+    else:
+        work = work_arg or (JOBS / platform / datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+        work.mkdir(parents=True, exist_ok=True)
+        if platform == "douyin":
+            media, meta = fetch_douyin(args.url, work)
+        elif platform == "bilibili":
+            media, meta = fetch_bilibili(args.url, work)
+        elif platform == "youtube":
+            media, meta = fetch_youtube(args.url, work)
+        elif platform == "kanpp":
+            media, meta = fetch_kanpp(args.url, work, args.ep)
+        elif platform == "hongguo":
+            media, meta = fetch_hongguo(args.url, work, args.ep)
+        else:
+            raise SystemExit(f"unsupported platform: {platform}")
     meta["duration"] = probe_duration(media)
     print("media:", media)
     print("meta:", json.dumps(meta, ensure_ascii=False))
