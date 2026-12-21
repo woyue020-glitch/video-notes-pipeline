@@ -224,16 +224,28 @@ def to_mp3(src, dst):
 
 def fetch_bilibili(url, work):
     m4a = work / "audio.m4a"
-    run(["node", "bili_fetch.js", url, str(m4a)], cwd=BILI_DIR, timeout=1500)
+    out = run(["node", "bili_fetch.js", url, str(m4a)], cwd=BILI_DIR, timeout=1500)
     audio = work / "audio.mp3"
     to_mp3(m4a, audio)
     m = re.search(r"(BV[0-9A-Za-z]{10})", url)
     bvid = m.group(1) if m else "bilibili"
     title, author = bvid, ""
-    try:
-        v = http_json("https://api.bilibili.com/x/web-interface/view?bvid=" + bvid).get("data") or {}
-        title = v.get("title") or title
-        author = (v.get("owner") or {}).get("name") or ""
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("{") and '"title"' in line:
+            try:
+                title = (json.loads(line).get("title") or title)
+            except json.JSONDecodeError:
+                pass
+    title = title.replace("_哔哩哔哩_bilibili", "").strip() or bvid
+    try:  # title + author via bili_audio's buvid3 API path
+        code = ("import json,bili_audio as b;i=b.fetch_view(%r);"
+                "print(json.dumps({'title':i.get('title',''),'owner':i.get('owner','')},ensure_ascii=False))" % (bvid,))
+        r = subprocess.run([sys.executable, "-c", code], cwd=BILI_DIR, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and r.stdout.strip():
+            info = json.loads(r.stdout.strip().splitlines()[-1])
+            title = info.get("title") or title
+            author = info.get("owner") or author
     except Exception:
         pass
     return audio, {"id": bvid, "title": strip_tags(title), "author": author, "source": url,
