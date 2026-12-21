@@ -15,7 +15,7 @@ YTDLP="${YTDLP:-yt-dlp}"
 URL="${1:?usage: youtube_fetch.sh <youtubeUrl> <outMp3>}"
 OUT="${2:?usage: youtube_fetch.sh <youtubeUrl> <outMp3>}"
 "$YTDLP" \
-  -f 'ba[protocol=sabr]' \
+  -f 'ba[protocol=sabr]/ba[ext=m4a]/ba/b[ext=mp4]/18' \
   -x --audio-format mp3 \
   --extractor-args 'youtube:formats=duplicate;player_client=web;webpage_client=web' \
   --cookies-from-browser chromium \

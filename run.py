@@ -245,6 +245,8 @@ def fetch_youtube(url, work):
     env = dict(os.environ)
     if os.environ.get("YTDLP"):
         pass
+    elif Path("/data/home/yt-pot-venv/bin/yt-dlp").exists():
+        env["YTDLP"] = "/data/home/yt-pot-venv/bin/yt-dlp"   # 2026.11+ (new JS challenge support)
     elif Path("/data/bin/yt-dlp").exists():
         env["YTDLP"] = "/data/bin/yt-dlp"
     run(["bash", "youtube_fetch.sh", url, str(audio)], cwd=YT_DIR, timeout=1800, env=env)

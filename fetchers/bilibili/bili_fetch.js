@@ -97,10 +97,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // or closed"). A blank tab never navigates.
     // NOTE: a plain full-file fetch gets HTTP 567 from Bilibili's CDN, so we
     // download in Range chunks, exactly like the player does.
-    const dlTarget = await CDP.New({ port: PORT, url: 'about:blank' });
+    // Fetch from a bilibili.com page (NOT about:blank): the CDN now rejects
+    // about:blank fetches with 403. A favicon.ico page is same-site, so the
+    // request carries bilibili Referer/cookies and avoids the video page
+    // navigating away mid-download.
+    const dlTarget = await CDP.New({ port: PORT, url: 'https://www.bilibili.com/favicon.ico' });
     dlClient = await CDP({ port: PORT, target: dlTarget.id });
     const DLRuntime = dlClient.Runtime;
-    await DLRuntime.enable();
+    await DLRuntime.enable(); await sleep(3000);
     const prep = await DLRuntime.evaluate({
       expression: `window.__biliFetch = (async () => {
         const url = ${JSON.stringify(best.baseUrl)};
@@ -112,7 +116,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const m = /\\/(\\d+)$/.exec(cr);
         const total = m ? parseInt(m[1], 10) : 0;
         if (!total) throw new Error('拿不到音频总长度');
-        const SIZE = 4 * 1024 * 1024;
+        const SIZE = 1024 * 512;
         const SUB = 1024 * 512;
         window.__biliLen = total;
         window.__biliParts = [];
@@ -122,7 +126,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           if (!res.ok && res.status !== 206) {
             throw new Error('分段请求失败，状态 ' + res.status + ' @' + off);
           }
-          const bytes = new Uint8Array(await res.arrayBuffer());
+          const bytes = new Uint8Array(await res.arrayBuffer()); if (bytes.length !== (end-off+1)) throw new Error('short '+off+' '+bytes.length+'/ '+(end-off+1));
           for (let i = 0; i < bytes.length; i += SUB) {
             let bin = '';
             const sub = bytes.subarray(i, i + SUB);
