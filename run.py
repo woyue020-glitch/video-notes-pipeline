@@ -48,6 +48,32 @@ def run(cmd, cwd=None, timeout=None):
     return r.stdout or ""
 
 
+def run_stream(cmd, cwd=None, timeout=None):
+    """Like run() but echoes each output line immediately (for live progress)."""
+    print("$", " ".join(str(c) for c in cmd), flush=True)
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace", bufsize=1)
+    try:
+        for line in p.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        rc = p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        raise SystemExit("command timed out")
+    if rc != 0:
+        raise SystemExit(f"command failed ({rc}): {cmd[0]}")
+    return
+
+
+def dur_seconds(s):
+    try:
+        m, sec = str(s).split(":")
+        return int(m) * 60 + int(sec)
+    except (ValueError, AttributeError):
+        return 0
+
+
 def detect(url):
     u = url.strip()
     if "douyin.com" in u:
@@ -137,10 +163,11 @@ def fetch_xhs(url, work_arg):
     }
 
 
-def transcribe(media, out_dir):
+def transcribe(media, out_dir, total=0):
     out_dir.mkdir(parents=True, exist_ok=True)
     py = WHISPER_PY if WHISPER_PY.exists() else Path(sys.executable)
-    run([
+    print(f"[transcribe] total={total}s", flush=True)
+    run_stream([
         str(py), "transcribe_chunks.py",
         "--input", str(media),
         "--model", str(WHISPER_MODEL),
@@ -182,6 +209,9 @@ def publish(note_md, title):
     dst = target_dir / (title.replace("/", "-") + ".md")
     shutil.copy(note_md, dst)
     run(["git", "add", "src/content/notes"], cwd=SITE_REPO, timeout=120)
+    st = subprocess.run(["git", "status", "--porcelain"], cwd=SITE_REPO, capture_output=True, text=True)
+    if not st.stdout.strip():
+        return dst  # already published, nothing changed
     msg = f"note: {title}\n\nCo-Authored-By: Claude Haiku 4.5 (1M context) <noreply@anthropic.com>"
     run(["git", "commit", "-q", "-m", msg], cwd=SITE_REPO, timeout=120)
     r = subprocess.run(["git", "push", "origin", "main"], cwd=SITE_REPO, capture_output=True, text=True)
@@ -219,7 +249,7 @@ def main():
     print("meta:", json.dumps(meta, ensure_ascii=False))
 
     log("2/5 transcribe")
-    transcript = transcribe(media, work / "out")
+    transcript = transcribe(media, work / "out", dur_seconds(meta.get("duration")))
 
     log("3/5 clean (API)")
     cleaned = clean(transcript)
