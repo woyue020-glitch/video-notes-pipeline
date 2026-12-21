@@ -331,6 +331,10 @@ def main():
             print(f"\n[network error] {e.reason}", file=sys.stderr)
             failed += 1
             continue
+        if not result.strip():
+            print(f"\n[empty result] {src.name}: API returned no content", file=sys.stderr)
+            failed += 1
+            continue
         dst_dir = out_dir or src.parent
         dst = dst_dir / (src.stem + args.suffix)
         dst.write_text(result.strip() + "\n", encoding="utf-8")

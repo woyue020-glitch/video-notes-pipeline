@@ -75,10 +75,14 @@ def run_stream(cmd, cwd=None, timeout=None):
 
 def dur_seconds(s):
     try:
-        m, sec = str(s).split(":")
-        return int(m) * 60 + int(sec)
-    except (ValueError, AttributeError):
+        parts = [int(x) for x in str(s).split(":")]
+    except (ValueError, TypeError):
         return 0
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return 0
 
 
 def detect(url):
@@ -111,6 +115,10 @@ def probe_duration(path):
         sec = int(round(float(out)))
     except ValueError:
         return ""
+    if sec >= 3600:
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        return f"{h}:{m:02d}:{s:02d}"
     m, s = divmod(sec, 60)
     return f"{m:02d}:{s:02d}"
 
@@ -141,15 +149,28 @@ def fetch_douyin(url, work):
     }
 
 
+def resolve_url(url, timeout=20):
+    """Follow short-link redirects (e.g. xhslink) to get the canonical URL."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.geturl()
+    except Exception:
+        return url
+
+
 def fetch_xhs(url, work_arg):
-    out = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
     meta = {}
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("{"):
-            meta = json.loads(line)
-    href = meta.get("href") or url
-    m = re.search(r"(?:item|explore)/([0-9a-f]{24})", href)
+    try:
+        out = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
+        for line in out.splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                meta = json.loads(line)
+    except SystemExit:
+        print("xhs_meta failed; will reuse cached audio if available", flush=True)
+    href = meta.get("href") or ("" if meta else resolve_url(url))
+    m = re.search(r"(?:item|explore)/([0-9a-f]{24})", href or "")
     nid = m.group(1) if m else datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     work = work_arg or (JOBS / "xiaohongshu" / nid)
     work.mkdir(parents=True, exist_ok=True)
@@ -157,22 +178,34 @@ def fetch_xhs(url, work_arg):
     if mp3.is_file() and mp3.stat().st_size > 0:
         print("reuse existing audio:", mp3)
     else:
+        if not meta:
+            raise SystemExit("xhs_meta failed and no existing audio.mp3 in " + str(work))
         run(["node", "xhs_fetch.js", url, str(mp3)], cwd=XHS_DIR, timeout=900)
+    prev = {}
+    if not meta:
+        mp = work / "meta.json"
+        if mp.is_file():
+            try:
+                prev = json.loads(mp.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                prev = {}
     title = (meta.get("title") or "").strip()
     title = re.sub(r"\s*[-\u2013\u2014|]\s*(rednote|\u5c0f\u7ea2\u4e66)\s*$", "", title, flags=re.I).strip()
     if not title or "\u6caaICP\u5907" in title:
         title = (meta.get("desc") or "").strip()
-    title = strip_tags(title) or nid
+    title = strip_tags(title) or strip_tags(prev.get("title", "")) or nid
     date = datetime.date.today().isoformat()
     try:
         if meta.get("timeMs"):
             date = datetime.datetime.fromtimestamp(int(meta["timeMs"]) / 1000).date().isoformat()
+        elif prev.get("date"):
+            date = prev["date"]
     except (ValueError, OSError):
         pass
     return mp3, {
         "id": nid,
         "title": title,
-        "author": meta.get("nickname") or "",
+        "author": meta.get("nickname") or prev.get("author") or "",
         "source": url,
         "date": date,
     }
@@ -257,8 +290,10 @@ def fetch_hongguo(url, work, ep):
             meta = json.loads(mp.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             meta = {}
-    title = meta.get("title") or meta.get("series_name") or f"红果 第{ep}集"
-    author = meta.get("author") or meta.get("series_author") or ""
+    series = meta.get("series_title") or meta.get("title") or ""
+    title = f"{series} 第{ep}集".strip() if series else f"红果 第{ep}集"
+    ep_meta = next((e for e in (meta.get("episodes") or []) if e.get("vid_index") == ep), {}) if isinstance(meta.get("episodes"), list) else {}
+    author = meta.get("author") or meta.get("series_author") or ep_meta.get("author") or ""
     return audio, {"id": str(meta.get("series_id") or "hongguo") + f"-ep{ep}", "title": strip_tags(title),
                    "author": author, "source": url, "date": datetime.date.today().isoformat()}
 
@@ -294,7 +329,7 @@ def make_note(cleaned, meta, platform, work):
     run([sys.executable, "to_note.py", str(cleaned), "--platform", platform,
          "--meta", str(meta_path), "--out-dir", str(notes_dir)],
         cwd=MD_TO_NOTE, timeout=1800)
-    files = sorted((notes_dir / platform).glob("*.md"))
+    files = sorted((notes_dir / platform).glob("*.md"), key=lambda p: p.stat().st_mtime)
     if not files:
         raise SystemExit("to_note gave no file")
     return files[-1]
@@ -309,11 +344,17 @@ def publish(note_md, title):
     dst = target_dir / (title.replace("/", "-") + ".md")
     shutil.copy(note_md, dst)
     run(["git", "add", "src/content/notes"], cwd=SITE_REPO, timeout=120)
-    st = subprocess.run(["git", "status", "--porcelain"], cwd=SITE_REPO, capture_output=True, text=True)
-    if not st.stdout.strip():
-        return dst  # already published, nothing changed
-    msg = f"note: {title}\n\nCo-Authored-By: Claude Haiku 4.5 (1M context) <noreply@anthropic.com>"
-    run(["git", "commit", "-q", "-m", msg], cwd=SITE_REPO, timeout=120)
+    st = subprocess.run(["git", "status", "--porcelain", "--", "src/content/notes"], cwd=SITE_REPO,
+                        capture_output=True, text=True)
+    if st.stdout.strip():
+        msg = f"note: {title}\n\nCo-Authored-By: Claude Haiku 4.5 (1M context) <noreply@anthropic.com>"
+        run(["git", "commit", "-q", "-m", msg], cwd=SITE_REPO, timeout=120)
+    # also push if a previous run left an unpushed commit
+    subprocess.run(["git", "fetch", "-q", "origin"], cwd=SITE_REPO, capture_output=True, text=True)
+    ahead = subprocess.run(["git", "rev-list", "--count", "origin/main..HEAD"], cwd=SITE_REPO,
+                           capture_output=True, text=True).stdout.strip()
+    if not ahead or ahead == "0":
+        return dst  # nothing new to push
     r = subprocess.run(["git", "push", "origin", "main"], cwd=SITE_REPO, capture_output=True, text=True)
     if r.returncode != 0:
         subprocess.run(["git", "pull", "--rebase", "-q", "origin", "main"], cwd=SITE_REPO,
