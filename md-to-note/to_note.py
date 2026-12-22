@@ -280,22 +280,29 @@ def diarize_sections(audio, text, num_speakers):
     return turns or None
 
 
-def build_letter_digest(text, turns):
-    """Compact digest: per section heading -> [main speaker] seq=... + first ~240 chars."""
+def build_letter_digest(text, turns, max_sections=16):
+    """Compact digest: per section heading -> [main speaker] seq=... + first ~240 chars.
+    For long notes only a sample of sections (first 3 + evenly spaced)."""
     by_t = {x["t"]: x for x in turns}
-    out, cur, used = [], None, 0
+    blocks, cur = [], []
     for line in text.splitlines():
         m = re.match(r"^## (\d\d:\d\d)–(\d\d:\d\d)", line)
         if m:
+            if cur:
+                blocks.append("\n".join(cur))
             t = m.group(1) + "–" + m.group(2)
-            cur = by_t.get(t)
-            tag = f"[{cur['s']}] seq={cur['seq']}" if cur else "[?]"
-            out.append(f"## {t} {tag}")
-            used = 0
-        elif cur and line.strip() and used < 240:
-            out.append(line[: 240 - used])
-            used += len(line)
-    return "\n".join(out)
+            x = by_t.get(t)
+            tag = f"[{x['s']}] seq={x['seq']}" if x else "[?]"
+            cur = [f"## {t} {tag}"]
+        elif cur and line.strip() and len("\n".join(cur)) < 300:
+            cur.append(line[:200])
+    if cur:
+        blocks.append("\n".join(cur))
+    if len(blocks) > max_sections:
+        n = len(blocks)
+        idx = sorted(set([0, 1, 2] + [round(i * (n - 1) / (max_sections - 3)) for i in range(max_sections - 2)]))
+        blocks = [blocks[k] for k in idx if k < n]
+    return "\n\n".join(blocks)
 
 
 def map_letters_to_names(text, turns, cfg):
@@ -326,6 +333,11 @@ def inject_speakers_fm(result, mode, speakers):
     return result[:i] + add + result[i:]
 
 
+def normalize_speaker_tags(text):
+    """Fix malformed {s:Name：} / {s:Name:} -> {s:Name}."""
+    return re.sub(r"\{s:([^{}\n:：]+)[:：]\}", r"{s:\1}", text)
+
+
 def fix_dialogue_blank_lines(text):
     """Put a blank line before every `{s:…}` turn so markdown keeps turns apart."""
     out = []
@@ -354,6 +366,76 @@ def apply_corrections(text):
 def safe_name(s):
     s = re.sub(r'[\\/:*?"<>|\r\n]+', " ", s or "").strip()
     return (s[:80] or "note")
+
+
+CHUNK_LIMIT = 6000
+DESCRIBE_PROMPT = ("下面是一篇视频笔记的开头。请用一句 30 字以内的话概括这个视频讲了什么，"
+                   "直接输出这句话，不要引号、不要解释。")
+
+
+def _strip_frontmatter(s):
+    if s.startswith("---"):
+        i = s.find("\n---", 3)
+        if i != -1:
+            j = s.find("\n", i + 1)
+            if j != -1:
+                return s[j + 1:].lstrip("\n")
+    return s
+
+
+def chunk_sections(text, limit):
+    parts = re.split(r"(?=^## )", text, flags=re.M)
+    chunks, cur = [], ""
+    for part in parts:
+        if cur and len(cur) + len(part) > limit:
+            chunks.append(cur)
+            cur = part
+        else:
+            cur += part
+    if cur.strip():
+        chunks.append(cur)
+    return chunks or [text]
+
+
+def describe(text, cfg):
+    try:
+        d = clean_api.call_api(text[:1500], DESCRIBE_PROMPT, cfg).strip().strip('"\u201c\u201d')
+        return d.splitlines()[0][:60] if d else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def make_frontmatter(meta, description):
+    def q(v):
+        return json.dumps(str(v), ensure_ascii=False)
+    lines = ["---"]
+    for k in ("title", "author", "source", "date", "duration"):
+        lines.append(f"{k}: {q(meta.get(k, ''))}")
+    lines.append(f"description: {q(description)}")
+    lines.append(f"platform: {q(meta.get('platform', ''))}")
+    if meta.get("layout") == "dialogue":
+        lines.append("layout: dialogue")
+        lines.append("speakers: " + json.dumps(meta.get("speakers") or [], ensure_ascii=False))
+    lines.append("---")
+    return "\n".join(lines)
+
+
+def format_chunked(text, meta, prompt, cfg):
+    chunks = chunk_sections(text, CHUNK_LIMIT)
+    print(f"[notes] chunked formatting: {len(chunks)} chunks", file=sys.stderr)
+    out = []
+    for i, ch in enumerate(chunks, 1):
+        m = dict(meta)
+        if meta.get("turns"):
+            heads = set(re.findall(r"^## (\d\d:\d\d–\d\d:\d\d)", ch, re.M))
+            m["turns"] = [t for t in meta["turns"] if t["t"] in heads]
+        us = "元数据：\n" + json.dumps(m, ensure_ascii=False) + "\n\n正文：\n" + ch
+        part = _strip_frontmatter(clean_api.call_api(us, prompt, cfg).strip())
+        out.append(part)
+        print(f"  [chunk {i}/{len(chunks)}] {len(ch)} chars -> {len(part)}", file=sys.stderr)
+    desc = meta.get("description") or describe(text, cfg)
+    fm = make_frontmatter({**meta, "description": desc}, desc)
+    return fm + "\n\n" + "\n\n".join(out) + "\n"
 
 
 def main():
@@ -399,11 +481,13 @@ def main():
             if turns:
                 letters = sorted({ch for x in turns for ch in re.findall(r"[A-Z]", x["seq"])})
                 mapping = map_letters_to_names(text, turns, cfg)
-                mapping = {k: v for k, v in mapping.items() if k in letters}
+                # keep only plausible names: generic 说话人X, or the name really occurs in the text
+                mapping = {k: v for k, v in mapping.items()
+                           if k in letters and (v.startswith("说话人") or v in text)}
                 if len(mapping) < len(letters):
-                    # fallback: fill remaining letters with speakers order
-                    for i, L in enumerate(letters):
-                        mapping.setdefault(L, speakers[i] if i < len(speakers) else f"说话人{L}")
+                    # fallback: zip letters with the classify_speakers names (ordered by speaking time)
+                    mapping = {L: (speakers[i] if i < len(speakers) else f"说话人{L}")
+                               for i, L in enumerate(letters)}
                 meta["turns"] = turns
                 meta["map"] = mapping
                 meta["speakers"] = [mapping[L] for L in letters if L in mapping] or speakers
@@ -411,11 +495,14 @@ def main():
 
     prompt = load_template(args.template)
     text = apply_corrections(text)
-    user_text = "元数据：\n" + json.dumps(meta, ensure_ascii=False) + "\n\n正文：\n" + text
-
-    print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']}", file=sys.stderr)
-    result = clean_api.call_api(user_text, prompt, cfg).strip()
-    result = inject_speakers_fm(result, mode, speakers)
+    print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']} len={len(text)}", file=sys.stderr)
+    if len(text) > CHUNK_LIMIT:
+        result = format_chunked(text, meta, prompt, cfg)
+    else:
+        user_text = "元数据：\n" + json.dumps(meta, ensure_ascii=False) + "\n\n正文：\n" + text
+        result = clean_api.call_api(user_text, prompt, cfg).strip()
+        result = inject_speakers_fm(result, mode, speakers)
+    result = normalize_speaker_tags(result)
     result = annotate_rules(result)
     result = fix_dialogue_blank_lines(result)
 
