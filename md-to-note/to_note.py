@@ -21,6 +21,7 @@ Template: --template note  -> prompts/note.md ; or pass any .md path.
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -215,6 +216,105 @@ def classify_speakers(text, cfg):
     return mode, sp
 
 
+WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
+DIARIZE_PY = MP3_TO_MD / "diarize.py"
+
+
+def _t2s(x):
+    a, b = [int(v) for v in x.split(":")]
+    return a * 60 + b
+
+
+def diarize_sections(audio, text, num_speakers):
+    """Run diarization on the audio and label each `## mm:ss–mm:ss` section.
+
+    Each turn gets `seq`: the speaker sequence inside that section as
+    "A9.2 B12.3 A5.1" (letter + seconds, consecutive runs of the same
+    speaker merged), ordered by start time.
+    """
+    py = WHISPER_PY if WHISPER_PY.exists() else Path(sys.executable)
+    outj = Path(audio).with_suffix(".diar.json")
+    if not outj.exists():
+        try:
+            r = subprocess.run(
+                [str(py), str(DIARIZE_PY), str(audio), str(outj), "--num-speakers", str(num_speakers)],
+                capture_output=True, text=True, timeout=1800)
+        except Exception as e:  # noqa: BLE001
+            print(f"[diarize] failed: {e}", file=sys.stderr)
+            return None
+        if r.returncode != 0 or not outj.exists():
+            print(f"[diarize] skipped: {(r.stderr or '').strip()[-200:]}", file=sys.stderr)
+            return None
+        print(f"[diarize] {(r.stderr or '').strip().splitlines()[-1] if (r.stderr or '').strip() else 'ok'}",
+              file=sys.stderr)
+    else:
+        print(f"[diarize] reuse cached {outj.name}", file=sys.stderr)
+    try:
+        d = json.loads(outj.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    segs = d.get("segments") or []
+    turns = []
+    for m in re.finditer(r"^## (\d\d:\d\d)–(\d\d:\d\d)", text, re.M):
+        a, b = _t2s(m.group(1)), _t2s(m.group(2))
+        runs = []  # [label, seconds] in time order
+        for sg in segs:
+            o = min(b, sg["end"]) - max(a, sg["start"])
+            if o <= 0:
+                continue
+            lab = sg["label"]
+            if runs and runs[-1][0] == lab:
+                runs[-1][1] += o
+            else:
+                runs.append([lab, o])
+        # drop tiny interjections (< 0.8s) when a majority run exists
+        if len(runs) > 1:
+            kept = [r for r in runs if r[1] >= 0.8]
+            if kept:
+                runs = kept
+        if not runs:
+            continue
+        sv = max(runs, key=lambda r: r[1])
+        seq = " ".join(f"{lab}{sec:.1f}" for lab, sec in runs)
+        turns.append({"t": m.group(1) + "–" + m.group(2), "s": sv[0], "seq": seq})
+    return turns or None
+
+
+def build_letter_digest(text, turns):
+    """Compact digest: per section heading -> [main speaker] seq=... + first ~240 chars."""
+    by_t = {x["t"]: x for x in turns}
+    out, cur, used = [], None, 0
+    for line in text.splitlines():
+        m = re.match(r"^## (\d\d:\d\d)–(\d\d:\d\d)", line)
+        if m:
+            t = m.group(1) + "–" + m.group(2)
+            cur = by_t.get(t)
+            tag = f"[{cur['s']}] seq={cur['seq']}" if cur else "[?]"
+            out.append(f"## {t} {tag}")
+            used = 0
+        elif cur and line.strip() and used < 240:
+            out.append(line[: 240 - used])
+            used += len(line)
+    return "\n".join(out)
+
+
+def map_letters_to_names(text, turns, cfg):
+    """Ask the model which name each diarization letter belongs to."""
+    try:
+        prompt = load_template("speakers_map")
+    except SystemExit:
+        return {}
+    digest = build_letter_digest(text, turns)
+    try:
+        out = clean_api.call_api(digest, prompt, cfg).strip()
+        m = re.search(r"\{.*\}", out, re.S)
+        d = json.loads(m.group(0)) if m else {}
+    except Exception as e:  # noqa: BLE001
+        print(f"[map] failed: {e}", file=sys.stderr)
+        return {}
+    return {str(k).strip().upper(): str(v).strip() for k, v in d.items() if str(v).strip()}
+
+
 def inject_speakers_fm(result, mode, speakers):
     """Add layout/speakers to the frontmatter (deterministic, not model-made)."""
     if not speakers or not result.startswith("---"):
@@ -263,6 +363,7 @@ def main():
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT), help="notes root (default: ../notes)")
     ap.add_argument("--template", default=DEFAULT_TEMPLATE, help="prompt template name or .md path")
     ap.add_argument("--meta", default=None, help="JSON file with metadata")
+    ap.add_argument("--audio", default=None, help="audio file for speaker diarization (optional)")
     for k in META_KEYS:
         ap.add_argument(f"--{k}", default=None)
     args = ap.parse_args()
@@ -293,6 +394,20 @@ def main():
     if speakers:
         meta["speakers"] = speakers
         meta["layout"] = "dialogue"
+        if args.audio:
+            turns = diarize_sections(args.audio, text, len(speakers))
+            if turns:
+                letters = sorted({ch for x in turns for ch in re.findall(r"[A-Z]", x["seq"])})
+                mapping = map_letters_to_names(text, turns, cfg)
+                mapping = {k: v for k, v in mapping.items() if k in letters}
+                if len(mapping) < len(letters):
+                    # fallback: fill remaining letters with speakers order
+                    for i, L in enumerate(letters):
+                        mapping.setdefault(L, speakers[i] if i < len(speakers) else f"说话人{L}")
+                meta["turns"] = turns
+                meta["map"] = mapping
+                meta["speakers"] = [mapping[L] for L in letters if L in mapping] or speakers
+                print(f"[diarize] turns: {len(turns)} sections; map={mapping}", file=sys.stderr)
 
     prompt = load_template(args.template)
     text = apply_corrections(text)

@@ -333,16 +333,18 @@ def clean(transcript):
     return transcript.with_name(transcript.stem + "_cleaned.md")
 
 
-def make_note(cleaned, meta, platform, work):
+def make_note(cleaned, meta, platform, work, audio=None):
     meta = dict(meta)
     meta.pop("id", None)
     meta.setdefault("description", "")
     meta_path = work / "meta.json"
     meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     notes_dir = work / "notes"
-    run([sys.executable, "to_note.py", str(cleaned), "--platform", platform,
-         "--meta", str(meta_path), "--out-dir", str(notes_dir)],
-        cwd=MD_TO_NOTE, timeout=1800)
+    cmd = [sys.executable, "to_note.py", str(cleaned), "--platform", platform,
+           "--meta", str(meta_path), "--out-dir", str(notes_dir)]
+    if audio:
+        cmd += ["--audio", str(audio)]
+    run(cmd, cwd=MD_TO_NOTE, timeout=2400)
     files = sorted((notes_dir / platform).glob("*.md"), key=lambda p: p.stat().st_mtime)
     if not files:
         raise SystemExit("to_note gave no file")
@@ -426,7 +428,7 @@ def main():
     cleaned = clean(transcript)
 
     log("4/5 to_note (API)")
-    note = make_note(cleaned, meta, platform, work)
+    note = make_note(cleaned, meta, platform, work, audio=media)
     print("note:", note)
 
     if args.no_publish:
