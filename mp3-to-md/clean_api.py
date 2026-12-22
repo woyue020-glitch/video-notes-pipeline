@@ -188,6 +188,10 @@ class ThinkFilter:
         return out
 
 
+def _is_minimax(cfg):
+    return "minimax" in str(cfg.get("base_url", "")).lower() or str(cfg.get("model", "")).lower().startswith("minimax")
+
+
 def call_api(text, system_prompt, cfg):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     payload = {
@@ -202,8 +206,8 @@ def call_api(text, system_prompt, cfg):
     }
     if cfg["stream"]:
         payload["stream_options"] = {"include_usage": True}
-    if not cfg.get("think", False):
-        payload["thinking"] = {"type": "disabled"}
+    if not cfg.get("think", False) and _is_minimax(cfg):
+        payload["thinking"] = {"type": "disabled"}   # MiniMax-specific; don't send to other providers
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",

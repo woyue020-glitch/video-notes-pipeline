@@ -20,6 +20,7 @@ Template: --template note  -> prompts/note.md ; or pass any .md path.
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -220,6 +221,13 @@ WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
 DIARIZE_PY = MP3_TO_MD / "diarize.py"
 
 
+HEAD_RE = re.compile(r"^## (\d+:\d\d)\s*[-–—]\s*(\d+:\d\d)", re.M)
+
+
+def _turns_key(m):
+    return m.group(1) + "–" + m.group(2)
+
+
 def _t2s(x):
     a, b = [int(v) for v in x.split(":")]
     return a * 60 + b
@@ -234,7 +242,18 @@ def diarize_sections(audio, text, num_speakers):
     """
     py = WHISPER_PY if WHISPER_PY.exists() else Path(sys.executable)
     outj = Path(audio).with_suffix(".diar.json")
-    if not outj.exists():
+
+    def _cache_valid():
+        try:
+            d0 = json.loads(outj.read_text(encoding="utf-8"))
+            return (d0.get("num_clusters_requested") == num_speakers
+                    and d0.get("audio_bytes") == os.path.getsize(audio))
+        except (OSError, json.JSONDecodeError):
+            return False
+
+    if outj.exists() and _cache_valid():
+        print(f"[diarize] reuse cached {outj.name}", file=sys.stderr)
+    else:
         try:
             r = subprocess.run(
                 [str(py), str(DIARIZE_PY), str(audio), str(outj), "--num-speakers", str(num_speakers)],
@@ -247,15 +266,13 @@ def diarize_sections(audio, text, num_speakers):
             return None
         print(f"[diarize] {(r.stderr or '').strip().splitlines()[-1] if (r.stderr or '').strip() else 'ok'}",
               file=sys.stderr)
-    else:
-        print(f"[diarize] reuse cached {outj.name}", file=sys.stderr)
     try:
         d = json.loads(outj.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     segs = d.get("segments") or []
     turns = []
-    for m in re.finditer(r"^## (\d\d:\d\d)–(\d\d:\d\d)", text, re.M):
+    for m in HEAD_RE.finditer(text):
         a, b = _t2s(m.group(1)), _t2s(m.group(2))
         runs = []  # [label, seconds] in time order
         for sg in segs:
@@ -276,7 +293,7 @@ def diarize_sections(audio, text, num_speakers):
             continue
         sv = max(runs, key=lambda r: r[1])
         seq = " ".join(f"{lab}{sec:.1f}" for lab, sec in runs)
-        turns.append({"t": m.group(1) + "–" + m.group(2), "s": sv[0], "seq": seq})
+        turns.append({"t": _turns_key(m), "s": sv[0], "seq": seq})
     return turns or None
 
 
@@ -286,11 +303,11 @@ def build_letter_digest(text, turns, max_sections=16):
     by_t = {x["t"]: x for x in turns}
     blocks, cur = [], []
     for line in text.splitlines():
-        m = re.match(r"^## (\d\d:\d\d)–(\d\d:\d\d)", line)
+        m = HEAD_RE.match(line)
         if m:
             if cur:
                 blocks.append("\n".join(cur))
-            t = m.group(1) + "–" + m.group(2)
+            t = _turns_key(m)
             x = by_t.get(t)
             tag = f"[{x['s']}] seq={x['seq']}" if x else "[?]"
             cur = [f"## {t} {tag}"]
@@ -427,7 +444,7 @@ def format_chunked(text, meta, prompt, cfg):
     for i, ch in enumerate(chunks, 1):
         m = dict(meta)
         if meta.get("turns"):
-            heads = set(re.findall(r"^## (\d\d:\d\d–\d\d:\d\d)", ch, re.M))
+            heads = {_turns_key(mm) for mm in HEAD_RE.finditer(ch)}
             m["turns"] = [t for t in meta["turns"] if t["t"] in heads]
         us = "元数据：\n" + json.dumps(m, ensure_ascii=False) + "\n\n正文：\n" + ch
         part = _strip_frontmatter(clean_api.call_api(us, prompt, cfg).strip())
@@ -456,6 +473,7 @@ def main():
     text = src.read_text(encoding="utf-8").strip()
     if not text:
         raise SystemExit("input is empty")
+    text = apply_corrections(text)
 
     meta = {"title": src.stem, "author": "", "source": "", "date": "", "duration": "", "description": ""}
     meta["platform"] = PLATFORM_LABELS.get(args.platform, args.platform)
@@ -494,14 +512,13 @@ def main():
                 print(f"[diarize] turns: {len(turns)} sections; map={mapping}", file=sys.stderr)
 
     prompt = load_template(args.template)
-    text = apply_corrections(text)
     print(f"[to_note] {src.name} -> template={args.template} model={cfg['model']} len={len(text)}", file=sys.stderr)
     if len(text) > CHUNK_LIMIT:
         result = format_chunked(text, meta, prompt, cfg)
     else:
         user_text = "元数据：\n" + json.dumps(meta, ensure_ascii=False) + "\n\n正文：\n" + text
         result = clean_api.call_api(user_text, prompt, cfg).strip()
-        result = inject_speakers_fm(result, mode, speakers)
+        result = inject_speakers_fm(result, mode, meta.get("speakers") or speakers)
     result = normalize_speaker_tags(result)
     result = annotate_rules(result)
     result = fix_dialogue_blank_lines(result)

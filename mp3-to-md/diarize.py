@@ -92,6 +92,8 @@ def main():
     out = {
         "num_speakers": len(dur),
         "durations": {labels[k]: round(dur[k], 1) for k in order},
+        "num_clusters_requested": args.num_speakers,
+        "audio_bytes": os.path.getsize(args.audio),
         "segments": segs,
     }
     with open(args.out, "w", encoding="utf-8") as f:

@@ -180,7 +180,11 @@ def fetch_xhs(url, work_arg):
     else:
         if not meta:
             raise SystemExit("xhs_meta failed and no existing audio.mp3 in " + str(work))
-        run(["node", "xhs_fetch.js", url, str(mp3)], cwd=XHS_DIR, timeout=900)
+        # Prefer the note URL resolved by xhs_meta (rednote/xiaohongshu item URL, which
+        # carries xsec_token) over the bare short link — otherwise xhs_fetch cannot build
+        # the direct discovery URL and always hits the verification wall.
+        fetch_url = href if re.search(r"(?:item|explore)/[0-9a-f]{24}", href or "") else url
+        run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
     prev = {}
     if not meta:
         mp = work / "meta.json"
