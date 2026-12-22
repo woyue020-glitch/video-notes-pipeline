@@ -393,6 +393,12 @@ def main():
     ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
     args = ap.parse_args()
 
+    try:  # best-effort retention: published jobs lose heavy files after 2d, failed expire after 7d
+        subprocess.run([sys.executable, str(ROOT / "cleanup_jobs.py")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=300)
+    except Exception:
+        pass
+
     m_ep = re.search(r"#ep=(\d+)", args.url)
     url = args.url.split("#", 1)[0]
     ep = int(m_ep.group(1)) if m_ep else args.ep
@@ -442,6 +448,7 @@ def main():
 
     log("5/5 publish -> shipin-biji")
     dst = publish(note, meta["title"])
+    (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     print("published:", dst)
     return 0
 
