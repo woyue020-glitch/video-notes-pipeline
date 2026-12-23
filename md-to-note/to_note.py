@@ -525,6 +525,8 @@ def main():
         v = getattr(args, k)
         if v is not None:
             meta[k] = v
+    if not str(meta.get("title") or "").strip():
+        meta["title"] = str(meta.get("author") or "").strip() or "未命名笔记"
 
     cfg = clean_api.load_config()
     if not cfg["api_key"]:

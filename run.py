@@ -142,7 +142,7 @@ def fetch_douyin(url, work):
     mp4.unlink()
     return audio, {
         "id": str(info["aweme_id"]),
-        "title": strip_tags(info.get("title", "")),
+        "title": strip_tags(info.get("title", "")) or (info.get("title") or "").strip(),
         "author": info.get("author", ""),
         "source": info.get("link", url),
         "date": datetime.date.today().isoformat(),
@@ -387,6 +387,42 @@ def make_note(cleaned, meta, platform, work, audio=None):
     return files[-1]
 
 
+def find_existing_note(platform, url=None, meta=None):
+    """Return an already-published site note path for this url / media id, else None.
+
+    kanpp / hongguo share one series URL across episodes, so no url-based dedupe there.
+    """
+    if platform in ("kanpp", "hongguo"):
+        return None
+    notes_dir = SITE_REPO / "src" / "content" / "notes"
+    if not notes_dir.is_dir():
+        return None
+    want = {str(url).strip()} if url else set()
+    ids = []
+    if meta:
+        src = str(meta.get("source") or "").strip()
+        if src:
+            want.add(src)
+        mid = str(meta.get("id") or "").strip()
+        if mid:
+            ids.append(mid)
+    for f in sorted(notes_dir.glob("*.md")):
+        try:
+            head = f.read_text(encoding="utf-8", errors="ignore")[:1500]
+        except OSError:
+            continue
+        m = re.search(r'^source:\s*"?([^"\n]+)"?\s*$', head, re.M)
+        if not m:
+            continue
+        s = m.group(1).strip()
+        if s in want:
+            return f
+        for i in ids:
+            if re.search(r"(?<![0-9A-Za-z])" + re.escape(i) + r"(?![0-9A-Za-z])", s):
+                return f
+    return None
+
+
 def publish(note_md, title):
     target_dir = SITE_REPO / "src" / "content" / "notes"
     if not target_dir.is_dir():
@@ -425,6 +461,7 @@ def main():
     ap.add_argument("--no-publish", action="store_true", help="do not push to the site repo")
     ap.add_argument("--work-dir", default=None)
     ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
+    ap.add_argument("--force", action="store_true", help="ignore dedupe: re-run even if this url/id was already published")
     args = ap.parse_args()
 
     try:  # best-effort retention in the background (published 2d -> drop heavy; failed 7d -> remove)
@@ -440,6 +477,13 @@ def main():
     platform = detect(url)
     work_arg = Path(args.work_dir) if args.work_dir else None
     log(f"platform: {platform}" + (f" ep={ep}" if platform in ("kanpp", "hongguo") else ""))
+
+    if not args.force:
+        hit = find_existing_note(platform, url)
+        if hit:
+            print(f"already published: {hit}")
+            print(f"published: {hit}")
+            return 0
 
     log("1/5 download")
     if platform == "xiaohongshu":
@@ -461,6 +505,12 @@ def main():
             media, meta = fetch_hongguo(url, work, ep)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
+    if not args.force:
+        hit = find_existing_note(platform, url, meta)
+        if hit:
+            print(f"already published: {hit}")
+            print(f"published: {hit}")
+            return 0
     meta["duration"] = probe_duration(media)
     print("media:", media)
     print("meta:", json.dumps(meta, ensure_ascii=False))
