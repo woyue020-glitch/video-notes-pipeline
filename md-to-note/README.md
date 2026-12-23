@@ -18,6 +18,7 @@ python3 to_note.py <input.md> --meta meta.json --platform douyin
 - 模板：`prompts/note.md`（`--template note`，或传任意 `.md` 路径）
 - 三段论摘要：`prompts/summary.md` 让模型读完整篇正文后输出 2–4 组「大前提 / 小前提 / 结论」+「一句话」，
   写入 frontmatter 的 `summary: |`（站点笔记页的「摘要」页签会显示）；`--no-summary` 可关闭
+- 论证结构导图：`prompts/mindmap.md` 生成「核心主张 → 论点 → 论据」的大纲（`#`/`##`/`- ` 缩进），写入 frontmatter 的 `mindmap: |`（站点笔记页的「导图」页签用 markmap 渲染）；`--no-mindmap` 可关闭
 - API 配置：复用 `../mp3-to-md/config.ini`（或 `CLEAN_API_*` 环境变量）
 - 输出格式：YAML frontmatter（title / author / source / date / duration /
   description / platform）+ 正文 `## mm:ss–mm:ss` 分段 —— 与笔记站

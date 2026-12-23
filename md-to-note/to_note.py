@@ -419,6 +419,34 @@ def make_summary(body, cfg):
     return out
 
 
+def make_mindmap(body, cfg):
+    """Argument-structure outline (prompts/mindmap.md) for markmap; '' on failure."""
+    try:
+        prompt = load_template("mindmap")
+    except SystemExit:
+        return ""
+    try:
+        out = clean_api.call_api(_summary_input(body), prompt, cfg).strip()
+    except Exception as e:  # noqa: BLE001
+        print(f"[mindmap] failed ({e}); skipped", file=sys.stderr)
+        return ""
+    out = re.sub(r"^```[a-zA-Z]*\n", "", out)
+    out = re.sub(r"\n```$", "", out).strip()
+    return out
+
+
+def inject_mindmap_fm(result, mindmap):
+    """Insert a YAML block scalar `mindmap: |` at the end of the frontmatter."""
+    if not mindmap or not result.startswith("---"):
+        return result
+    i = result.find("\n---", 3)
+    if i == -1:
+        return result
+    lines = [("  " + ln.rstrip()) if ln.strip() else "" for ln in mindmap.splitlines()]
+    block = "\nmindmap: |\n" + "\n".join(lines)
+    return result[:i] + block + result[i:]
+
+
 def inject_summary_fm(result, summary):
     """Insert a YAML block scalar `summary: |` at the end of the frontmatter."""
     if not summary or not result.startswith("---"):
@@ -505,6 +533,7 @@ def main():
     ap.add_argument("--meta", default=None, help="JSON file with metadata")
     ap.add_argument("--audio", default=None, help="audio file for speaker diarization (optional)")
     ap.add_argument("--no-summary", action="store_true", help="skip the syllogism summary (frontmatter summary:)")
+    ap.add_argument("--no-mindmap", action="store_true", help="skip the argument mindmap outline (frontmatter mindmap:)")
     for k in META_KEYS:
         ap.add_argument(f"--{k}", default=None)
     args = ap.parse_args()
@@ -573,6 +602,11 @@ def main():
         if summ:
             result = inject_summary_fm(result, summ)
             print(f"[summary] {len(summ)} chars", file=sys.stderr)
+    if not args.no_mindmap:
+        mm = make_mindmap(_strip_frontmatter(result), cfg)
+        if mm:
+            result = inject_mindmap_fm(result, mm)
+            print(f"[mindmap] {len(mm)} chars", file=sys.stderr)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)
