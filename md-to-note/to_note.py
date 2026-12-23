@@ -526,7 +526,9 @@ def main():
         if v is not None:
             meta[k] = v
     if not str(meta.get("title") or "").strip():
-        meta["title"] = str(meta.get("author") or "").strip() or "未命名笔记"
+        base = str(meta.get("author") or "").strip() or "未命名笔记"
+        day = str(meta.get("date") or "").strip()
+        meta["title"] = f"{base}｜{day}" if day else base
 
     cfg = clean_api.load_config()
     if not cfg["api_key"]:

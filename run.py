@@ -159,6 +159,22 @@ def resolve_url(url, timeout=20):
         return url
 
 
+DOUYIN_ID_RE = re.compile(r"(?:video|note|share/video)/(\d{15,25})")
+
+
+def douyin_video_id(url):
+    """Best-effort aweme id for a douyin URL (direct pattern or short-link redirect)."""
+    u = str(url or "").strip()
+    if re.fullmatch(r"\d{15,25}", u):
+        return u
+    m = DOUYIN_ID_RE.search(u) or re.search(r"modal_id=(\d{15,25})", u)
+    if m:
+        return m.group(1)
+    final = resolve_url(url, timeout=15)
+    m = DOUYIN_ID_RE.search(final) or re.search(r"modal_id=(\d{15,25})", final)
+    return m.group(1) if m else ""
+
+
 XHS_ITEM_RE = re.compile(r"(?:item|explore)/([0-9a-f]{24})")
 
 
@@ -387,6 +403,20 @@ def make_note(cleaned, meta, platform, work, audio=None):
     return files[-1]
 
 
+PLACEHOLDER_IDS = ("bilibili", "youtube")  # fetch_* fallbacks when the url has no id
+
+
+def _note_title(head):
+    for line in head.splitlines():
+        if line.startswith("title:"):
+            raw = line[len("title:"):].strip()
+            try:
+                return str(json.loads(raw)).strip()
+            except Exception:  # noqa: BLE001
+                return raw.strip().strip('"').strip()
+    return ""
+
+
 def find_existing_note(platform, url=None, meta=None):
     """Return an already-published site note path for this url / media id, else None.
 
@@ -399,18 +429,26 @@ def find_existing_note(platform, url=None, meta=None):
         return None
     want = {str(url).strip()} if url else set()
     ids = []
+    titles = set()
     if meta:
         src = str(meta.get("source") or "").strip()
         if src:
             want.add(src)
         mid = str(meta.get("id") or "").strip()
-        if mid:
+        if mid and mid.lower() not in PLACEHOLDER_IDS and len(mid) >= 6:
             ids.append(mid)
+        if platform == "xiaohongshu":
+            # xhs notes store the short-link source (no note id), so also match by title
+            t = str(meta.get("title") or "").strip()
+            if t:
+                titles.add(t)
     for f in sorted(notes_dir.glob("*.md")):
         try:
             head = f.read_text(encoding="utf-8", errors="ignore")[:1500]
         except OSError:
             continue
+        if titles and _note_title(head) in titles:
+            return f
         m = re.search(r'^source:\s*"?([^"\n]+)"?\s*$', head, re.M)
         if not m:
             continue
@@ -479,7 +517,12 @@ def main():
     log(f"platform: {platform}" + (f" ep={ep}" if platform in ("kanpp", "hongguo") else ""))
 
     if not args.force:
-        hit = find_existing_note(platform, url)
+        pre_meta = None
+        if platform == "douyin":
+            did = douyin_video_id(url)
+            if did:
+                pre_meta = {"id": did}
+        hit = find_existing_note(platform, url, pre_meta)
         if hit:
             print(f"already published: {hit}")
             print(f"published: {hit}")
