@@ -246,8 +246,13 @@ def diarize_sections(audio, text, num_speakers):
     def _cache_valid():
         try:
             d0 = json.loads(outj.read_text(encoding="utf-8"))
-            return (d0.get("num_clusters_requested") == num_speakers
-                    and d0.get("audio_bytes") == os.path.getsize(audio))
+            if not d0.get("segments"):
+                return False
+            if "num_clusters_requested" in d0:
+                return (d0.get("num_clusters_requested") == num_speakers
+                        and d0.get("audio_bytes") == os.path.getsize(audio))
+            # legacy cache (before those fields existed): compare the speaker count
+            return d0.get("num_speakers") == num_speakers
         except (OSError, json.JSONDecodeError):
             return False
 

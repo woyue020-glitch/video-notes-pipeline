@@ -190,8 +190,8 @@ def fetch_xhs(url, work_arg):
     except SystemExit:
         print("xhs_meta failed; will reuse cached audio if available", flush=True)
     resolved = resolve_xhs_href(meta.get("href"))
-    if meta and not resolved:
-        print("xhs_meta landed on a login/empty page; retrying once", flush=True)
+    if not resolved:
+        print("xhs_meta failed or landed on a login/empty page; retrying once", flush=True)
         try:
             out2 = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
             for line in out2.splitlines():
@@ -425,9 +425,9 @@ def main():
     ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
     args = ap.parse_args()
 
-    try:  # best-effort retention: published jobs lose heavy files after 2d, failed expire after 7d
-        subprocess.run([sys.executable, str(ROOT / "cleanup_jobs.py")], cwd=ROOT,
-                       capture_output=True, text=True, timeout=300)
+    try:  # best-effort retention in the background (published 2d -> drop heavy; failed 7d -> remove)
+        subprocess.Popen([sys.executable, str(ROOT / "cleanup_jobs.py")], cwd=ROOT,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
 
