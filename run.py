@@ -393,7 +393,9 @@ def publish(note_md, title):
         raise SystemExit(f"site repo not found: {SITE_REPO}")
     subprocess.run(["git", "pull", "--rebase", "-q", "origin", "main"], cwd=SITE_REPO,
                    capture_output=True, text=True)
-    dst = target_dir / (title.replace("/", "-") + ".md")
+    # note_md was already named by to_note's safe_name (capped at 80 chars); the raw
+    # title can be a whole paragraph and exceed the 255-byte filename limit.
+    dst = target_dir / note_md.name
     shutil.copy(note_md, dst)
     run(["git", "add", "src/content/notes"], cwd=SITE_REPO, timeout=120)
     st = subprocess.run(["git", "status", "--porcelain", "--", "src/content/notes"], cwd=SITE_REPO,
