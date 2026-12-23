@@ -395,6 +395,42 @@ DESCRIBE_PROMPT = ("下面是一篇视频笔记的开头。请用一句 30 字�
                    "直接输出这句话，不要引号、不要解释。")
 
 
+def _summary_input(body):
+    """Plain-text body for the summary call (strip colour markup, keep speaker names)."""
+    s = re.sub(r"\{s:([^}]*)\}", r"\1：", body)
+    s = re.sub(r"==([^=\n]+?)==", r"\1", s)
+    s = re.sub(r"\{(?:v|n|r):([^{}\n]+?)\}", r"\1", s)
+    return s
+
+
+def make_summary(body, cfg):
+    """Syllogism-style summary (prompts/summary.md); empty string on failure."""
+    try:
+        prompt = load_template("summary")
+    except SystemExit:
+        return ""
+    try:
+        out = clean_api.call_api(_summary_input(body), prompt, cfg).strip()
+    except Exception as e:  # noqa: BLE001
+        print(f"[summary] failed ({e}); skipped", file=sys.stderr)
+        return ""
+    out = re.sub(r"^```[a-zA-Z]*\n", "", out)
+    out = re.sub(r"\n```$", "", out).strip()
+    return out
+
+
+def inject_summary_fm(result, summary):
+    """Insert a YAML block scalar `summary: |` at the end of the frontmatter."""
+    if not summary or not result.startswith("---"):
+        return result
+    i = result.find("\n---", 3)
+    if i == -1:
+        return result
+    lines = [("  " + ln.rstrip()) if ln.strip() else "" for ln in summary.splitlines()]
+    block = "\nsummary: |\n" + "\n".join(lines)
+    return result[:i] + block + result[i:]
+
+
 def _strip_frontmatter(s):
     if s.startswith("---"):
         i = s.find("\n---", 3)
@@ -468,6 +504,7 @@ def main():
     ap.add_argument("--template", default=DEFAULT_TEMPLATE, help="prompt template name or .md path")
     ap.add_argument("--meta", default=None, help="JSON file with metadata")
     ap.add_argument("--audio", default=None, help="audio file for speaker diarization (optional)")
+    ap.add_argument("--no-summary", action="store_true", help="skip the syllogism summary (frontmatter summary:)")
     for k in META_KEYS:
         ap.add_argument(f"--{k}", default=None)
     args = ap.parse_args()
@@ -527,6 +564,11 @@ def main():
     result = normalize_speaker_tags(result)
     result = annotate_rules(result)
     result = fix_dialogue_blank_lines(result)
+    if not args.no_summary:
+        summ = make_summary(_strip_frontmatter(result), cfg)
+        if summ:
+            result = inject_summary_fm(result, summ)
+            print(f"[summary] {len(summ)} chars", file=sys.stderr)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)
