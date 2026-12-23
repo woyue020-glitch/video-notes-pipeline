@@ -159,6 +159,26 @@ def resolve_url(url, timeout=20):
         return url
 
 
+XHS_ITEM_RE = re.compile(r"(?:item|explore)/([0-9a-f]{24})")
+
+
+def resolve_xhs_href(href):
+    """Return a note URL that carries the note id (and xsec_token if present).
+
+    xhs_meta sometimes lands on a login page; its href is then
+    https://www.rednote.com/login?redirectPath=<encoded note url>. Decode it.
+    """
+    href = href or ""
+    if XHS_ITEM_RE.search(href):
+        return href
+    if "redirectPath=" in href:
+        rp = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("redirectPath", [""])[0]
+        rp = urllib.parse.unquote(rp)
+        if XHS_ITEM_RE.search(rp):
+            return rp
+    return ""
+
+
 def fetch_xhs(url, work_arg):
     meta = {}
     try:
@@ -169,8 +189,20 @@ def fetch_xhs(url, work_arg):
                 meta = json.loads(line)
     except SystemExit:
         print("xhs_meta failed; will reuse cached audio if available", flush=True)
-    href = meta.get("href") or ("" if meta else resolve_url(url))
-    m = re.search(r"(?:item|explore)/([0-9a-f]{24})", href or "")
+    resolved = resolve_xhs_href(meta.get("href"))
+    if meta and not resolved:
+        print("xhs_meta landed on a login/empty page; retrying once", flush=True)
+        try:
+            out2 = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
+            for line in out2.splitlines():
+                line = line.strip()
+                if line.startswith("{"):
+                    meta = json.loads(line)
+            resolved = resolve_xhs_href(meta.get("href"))
+        except SystemExit:
+            pass
+    href = resolved or meta.get("href") or ("" if meta else resolve_url(url))
+    m = XHS_ITEM_RE.search(href or "")
     nid = m.group(1) if m else datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     work = work_arg or (JOBS / "xiaohongshu" / nid)
     work.mkdir(parents=True, exist_ok=True)
@@ -183,7 +215,7 @@ def fetch_xhs(url, work_arg):
         # Prefer the note URL resolved by xhs_meta (rednote/xiaohongshu item URL, which
         # carries xsec_token) over the bare short link — otherwise xhs_fetch cannot build
         # the direct discovery URL and always hits the verification wall.
-        fetch_url = href if re.search(r"(?:item|explore)/[0-9a-f]{24}", href or "") else url
+        fetch_url = resolved or url
         run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
     prev = {}
     if not meta:
