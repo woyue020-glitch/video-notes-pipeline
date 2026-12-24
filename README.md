@@ -119,7 +119,7 @@ python3 run.py <url>          # any supported link (see "One-shot: run.py")
 ## One-shot: run.py
 
 ```bash
-python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / kanpp / Hongguo link
+python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / kanpp / Hongguo link
 python3 run.py <url> --no-publish # stop before pushing to the site repo
 python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
 python3 run.py '<url>#ep=2'       # same, via the #ep=N fragment (what the web page sends)
