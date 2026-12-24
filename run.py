@@ -34,6 +34,8 @@ BILI_DIR = ROOT / "fetchers" / "bilibili"
 YT_DIR = ROOT / "fetchers" / "youtube"
 KANPP_DIR = ROOT / "fetchers" / "kanpp"
 HONGGUO_DIR = ROOT / "fetchers" / "hongguo"
+X_DIR = ROOT / "fetchers" / "x"
+X_READ_PY = X_DIR / "x_read.py"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -99,6 +101,8 @@ def detect(url):
         return "kanpp"
     if "hongguoduanju.com" in u or "hongguo" in u:
         return "hongguo"
+    if re.search(r"(?:^|//)(?:www\.|mobile\.)?(?:x|twitter)\.com/", u):
+        return "x"
     raise SystemExit(f"unsupported link: {u}")
 
 
@@ -304,6 +308,61 @@ def fetch_bilibili(url, work):
                    "date": datetime.date.today().isoformat()}
 
 
+def _x_read_post(handle, tid):
+    out = run([sys.executable, str(X_READ_PY), tid, handle or ""], timeout=180)
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            d = json.loads(line)
+            if d.get("error"):
+                raise SystemExit("x read failed: " + str(d["error"])[:200])
+            return d
+    raise SystemExit("x read returned no json")
+
+
+def fetch_x(url, work):
+    """X (Twitter) post via fetchers/x/scripts/xkit.py (public channels).
+
+    Video posts: download the mp4 -> audio.mp3 (then transcribe as usual).
+    Text-only posts: use the 文案 directly (media=None; transcribe/clean skipped).
+    """
+    m = re.search(r"(?:x|twitter)\.com/([A-Za-z0-9_]{1,20})/status/(\d{1,25})", url, re.I)
+    if not m:
+        raise SystemExit(f"cannot parse x post url: {url}")
+    handle, tid = m.group(1), m.group(2)
+    d = _x_read_post(handle, tid)
+    author = d.get("author") or {}
+    author_name = (author.get("name") or author.get("screen_name") or "").strip()
+    text = (d.get("text") or "").strip()
+    date = datetime.date.today().isoformat()
+    try:
+        ts = int(d.get("created_timestamp") or 0)
+        if ts > 0:
+            date = datetime.datetime.fromtimestamp(ts).date().isoformat()
+    except (TypeError, ValueError, OSError):
+        pass
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    title = strip_tags(first)[:28] or f"{author_name or handle} 的 X 帖子"
+    meta = {"id": tid, "title": title, "author": author_name,
+            "source": f"https://x.com/{handle}/status/{tid}", "date": date}
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    video = next((it.get("url") for it in d.get("media", [])
+                  if it.get("kind") == "video" and it.get("url")), "")
+    if video:
+        raw = work / "video.mp4"
+        run(["curl", "-sSL", "-A", "Mozilla/5.0", "--max-time", "600", "-o", str(raw), video], timeout=660)
+        if not raw.is_file() or raw.stat().st_size < 1000:
+            raise SystemExit("x video download failed: " + video[:120])
+        audio = work / "audio.mp3"
+        to_mp3(raw, audio)
+        return audio, meta
+    if not text:
+        raise SystemExit("x post has no video and no text")
+    (out_dir / "transcript_cleaned.md").write_text(text + "\n", encoding="utf-8")
+    return None, meta
+
+
 def fetch_youtube(url, work):
     audio = work / "audio.mp3"
     env = dict(os.environ)
@@ -385,7 +444,7 @@ def clean(transcript):
     return transcript.with_name(transcript.stem + "_cleaned.md")
 
 
-def make_note(cleaned, meta, platform, work, audio=None):
+def make_note(cleaned, meta, platform, work, audio=None, template=None):
     meta = dict(meta)
     meta.pop("id", None)
     meta.setdefault("description", "")
@@ -396,6 +455,8 @@ def make_note(cleaned, meta, platform, work, audio=None):
            "--meta", str(meta_path), "--out-dir", str(notes_dir)]
     if audio:
         cmd += ["--audio", str(audio)]
+    if template:
+        cmd += ["--template", template]
     run(cmd, cwd=MD_TO_NOTE, timeout=2400)
     files = sorted((notes_dir / platform).glob("*.md"), key=lambda p: p.stat().st_mtime)
     if not files:
@@ -546,6 +607,8 @@ def main():
             media, meta = fetch_kanpp(url, work, ep)
         elif platform == "hongguo":
             media, meta = fetch_hongguo(url, work, ep)
+        elif platform == "x":
+            media, meta = fetch_x(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     if not args.force:
@@ -554,18 +617,25 @@ def main():
             print(f"already published: {hit}")
             print(f"published: {hit}")
             return 0
-    meta["duration"] = probe_duration(media)
+    meta["duration"] = probe_duration(media) if media else ""
     print("media:", media)
     print("meta:", json.dumps(meta, ensure_ascii=False))
 
-    log("2/5 transcribe")
-    transcript = transcribe(media, work / "out", dur_seconds(meta.get("duration")))
+    if media is None:
+        # X text-only post: 文案 is already clean text — skip transcribe & clean
+        log("2/5 transcribe (skipped: text-only post)")
+        log("3/5 clean (skipped)")
+        cleaned = work / "out" / "transcript_cleaned.md"
+    else:
+        log("2/5 transcribe")
+        transcript = transcribe(media, work / "out", dur_seconds(meta.get("duration")))
 
-    log("3/5 clean (API)")
-    cleaned = clean(transcript)
+        log("3/5 clean (API)")
+        cleaned = clean(transcript)
 
     log("4/5 to_note (API)")
-    note = make_note(cleaned, meta, platform, work, audio=media)
+    note = make_note(cleaned, meta, platform, work, audio=media,
+                     template=("note_text" if media is None else None))
     print("note:", note)
 
     if args.no_publish:
