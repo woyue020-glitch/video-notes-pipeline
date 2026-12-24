@@ -341,8 +341,12 @@ def fetch_x(url, work):
             date = datetime.datetime.fromtimestamp(ts).date().isoformat()
     except (TypeError, ValueError, OSError):
         pass
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    title = strip_tags(first)[:28] or f"{author_name or handle} 的 X 帖子"
+    # 标题 = 文案第一句（去掉句末标点；太长才截断，截断时去掉末尾标点）
+    first = re.split(r"[。！？!?\n]", text.strip(), maxsplit=1)[0].strip()
+    title = strip_tags(first).rstrip("，,、；;：:—- ").strip()
+    if len(title) > 50:
+        title = title[:50].rstrip("，,、；;：:—- ").strip()
+    title = title or f"{author_name or handle} 的 X 帖子"
     meta = {"id": tid, "title": title, "author": author_name,
             "source": f"https://x.com/{handle}/status/{tid}", "date": date}
     out_dir = work / "out"
