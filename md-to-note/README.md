@@ -15,6 +15,7 @@ python3 to_note.py <input.md> --meta meta.json --platform douyin
 
 - 输入：`../mp3-to-md` 的产物（`transcript.txt` 或 `*_cleaned.md`）
 - 输出：`../notes/<platform>/<title>.md`
+- 标题：元数据 `title` 为空 / 纯数字（如 aweme_id）/ 只有话题标签时，`note.md` 会让模型依据正文自拟 ≤20 字标题；仍为空或为数字则回退到 `description`、再回退 `作者｜日期`；文件名跟随最终 frontmatter `title`
 - 模板：`prompts/note.md`（`--template note`，或传任意 `.md` 路径）；纯文字帖（X、视频号图文、知乎文章/回答）用 `--template note_text`（`prompts/note_text.md`：按内容 `## 小标题` 分段，不要时间戳）
 - 三段论摘要：`prompts/summary.md` 让模型读完整篇正文后输出 2–4 组「大前提 / 小前提 / 结论」+「一句话」，
   写入 frontmatter 的 `summary: |`（站点笔记页的「摘要」页签会显示）；`--no-summary` 可关闭
