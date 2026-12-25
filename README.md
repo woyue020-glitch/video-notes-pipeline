@@ -1,6 +1,6 @@
 # video-notes-pipeline
 
-Fetch video audio or public post media from eight platforms, transcribe it,
+Fetch video audio or public post media from nine platforms, transcribe it,
 and turn it into a Markdown note. The video fetchers produce an MP3 (or, for
 kanpp.tv, an MP4); X is read-only public post/comments/thread/timeline/
 search/media access. The transcription stage is shared and source-agnostic.
@@ -8,11 +8,11 @@ The cleaned Markdown notes are published on a separate reading site — this
 repo is only the fetching + transcription pipeline.
 
 **User guide (Chinese):** [`docs/支持的视频平台与使用方法.md`](docs/支持的视频平台与使用方法.md)
-covers all eight platforms — how to use each one, what works, and what
+covers all nine platforms — how to use each one, what works, and what
 doesn't. Start there if you just want to use the tools. This README is the
 developer view: repo layout, setup, and how the pieces fit together.
 
-## The eight platforms
+## The nine platforms
 
 | Platform | Has code? | How it works |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | kanpp.tv | Yes — `fetchers/kanpp/` | Site API → m3u8 → ffmpeg HLS → MP4 |
 | 视频号 (WeChat Channels) | Yes — `fetchers/weixin/` | 元宝代解析（需要元宝 cookie hy_user/hy_token）→ 预览 feed 接口 → 视频直链；图文用文案 |
 | X | Yes — `fetchers/x/` | Patched muse-xkit: public post/comments/thread/timeline/search/media, no login |
+| 知乎 (Zhihu) | Yes — `fetchers/zhihu/` | Headless Chromium → page `js-initialData` (需要知乎 cookie)；文章/回答/想法→文案，zvideo→视频 |
 
 ## Repo layout
 
@@ -42,6 +43,7 @@ video-notes-pipeline/
     hongguo/                    # hongguo_fetch.js (SDK playback chain, pure-JS v5) + NOTICE
     weixin/                     # weixin_resolve.py (元宝代解析 → preview feed API → 视频直链; needs Yuanbao cookie)
     x/                          # patched muse-xkit (public, read-only, no login)
+    zhihu/                      # zhihu_fetch.js (headless Chromium → js-initialData; 知乎 cookie)
   mp3-to-md/
     transcribe_chunks.py        # shared transcription (faster-whisper, resumable)
     clean_api.py                # transcript → cleaned Markdown via an OpenAI-compatible API
@@ -59,7 +61,7 @@ video-notes-pipeline/
   notes/
     <platform>/<标题>.md        # website-format notes (output of md-to-note)
   docs/
-    支持的视频平台与使用方法.md  # user guide for all eight platforms (Chinese)
+    支持的视频平台与使用方法.md  # user guide for all nine platforms (Chinese)
 ```
 
 ## Pipeline
@@ -109,6 +111,9 @@ python3 fetchers/x/scripts/xkit.py read <x-post-url>
 # WeChat Channels (needs your Yuanbao cookie — see fetchers/weixin/README.md)
 python3 fetchers/weixin/weixin_resolve.py "https://weixin.qq.com/sph/<id>"
 
+# Zhihu (headless Chromium js-initialData; needs your Zhihu cookie — see fetchers/zhihu/README.md)
+cd fetchers/zhihu && node zhihu_fetch.js "https://zhuanlan.zhihu.com/p/<id>"
+
 # Transcribe (any MP3/MP4)
 cd mp3-to-md && pip install -r requirements.txt
 python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
@@ -125,7 +130,7 @@ python3 run.py <url>          # any supported link (see "One-shot: run.py")
 ## One-shot: run.py
 
 ```bash
-python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / 视频号 / kanpp / Hongguo link
+python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / 视频号 / 知乎 / kanpp / Hongguo link
 python3 run.py <url> --no-publish # stop before pushing to the site repo
 python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
 python3 run.py '<url>#ep=2'       # same, via the #ep=N fragment (what the web page sends)

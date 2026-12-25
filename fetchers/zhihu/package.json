@@ -1,0 +1,8 @@
+{
+  "name": "zhihu-fetch",
+  "private": true,
+  "description": "Zhihu article/answer fetcher via headless Chromium js-initialData",
+  "dependencies": {
+    "chrome-remote-interface": "^0.34.0"
+  }
+}

@@ -39,7 +39,7 @@ META_KEYS = ("title", "author", "source", "date", "duration", "description")
 PLATFORM_LABELS = {
     "bilibili": "B站", "douyin": "抖音", "xiaohongshu": "小红书",
     "youtube": "YouTube", "hongguo": "红果", "kanpp": "kanpp.tv",
-    "weixin": "视频号", "x": "X", "mixed": "服务器文件",
+    "weixin": "视频号", "zhihu": "知乎", "x": "X", "mixed": "服务器文件",
 }
 
 

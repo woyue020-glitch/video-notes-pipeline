@@ -37,6 +37,7 @@ HONGGUO_DIR = ROOT / "fetchers" / "hongguo"
 X_DIR = ROOT / "fetchers" / "x"
 X_READ_PY = X_DIR / "x_read.py"
 WEIXIN_RESOLVE = ROOT / "fetchers" / "weixin" / "weixin_resolve.py"
+ZHIHU_DIR = ROOT / "fetchers" / "zhihu"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -106,6 +107,8 @@ def detect(url):
         return "x"
     if "weixin.qq.com/sph/" in u or "channels.weixin.qq.com/finder-preview" in u:
         return "weixin"
+    if "zhihu.com" in u:
+        return "zhihu"
     raise SystemExit(f"unsupported link: {u}")
 
 
@@ -424,6 +427,80 @@ def fetch_weixin(url, work):
     raise SystemExit("weixin post has no video url and no caption: " + str(d.get("video_error") or "")[:160])
 
 
+def _html_to_md(html):
+    """Zhihu content HTML -> simple Markdown."""
+    import html as _html
+    s = html or ""
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", s, flags=re.S | re.I)
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
+    s = re.sub(r"<h[1-4][^>]*>(.*?)</h[1-4]>",
+               lambda m: "\n\n## " + re.sub(r"<[^>]+>", "", m.group(1)).strip() + "\n\n", s, flags=re.S | re.I)
+    s = re.sub(r'<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+               lambda m: "[" + re.sub(r"<[^>]+>", "", m.group(2)).strip() + "](" + m.group(1) + ")",
+               s, flags=re.S | re.I)
+    s = re.sub(r"<img[^>]*>", "", s, flags=re.I)
+    s = re.sub(r"<(?:b|strong)[^>]*>(.*?)</(?:b|strong)>", r"**\1**", s, flags=re.S | re.I)
+    s = re.sub(r"<li[^>]*>(.*?)</li>", lambda m: "\n- " + re.sub(r"<[^>]+>", "", m.group(1)).strip(), s, flags=re.S | re.I)
+    s = re.sub(r"<blockquote[^>]*>(.*?)</blockquote>",
+               lambda m: "\n> " + re.sub(r"<[^>]+>", "", m.group(1)).strip() + "\n", s, flags=re.S | re.I)
+    s = re.sub(r"</?p[^>]*>", "\n\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = _html.unescape(s)
+    lines = [ln.strip() for ln in s.splitlines()]
+    out, blank = [], 0
+    for ln in lines:
+        if not ln:
+            blank += 1
+            if blank <= 1 and out:
+                out.append("")
+        else:
+            out.append(ln)
+            blank = 0
+    return "\n".join(out).strip()
+
+
+def fetch_zhihu(url, work):
+    """Zhihu article / answer / pin / zvideo via headless Chromium (js-initialData)."""
+    out = run(["node", "zhihu_fetch.js", url], cwd=ZHIHU_DIR, timeout=180)
+    d = None
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            d = json.loads(line)
+            break
+    if not d:
+        raise SystemExit("zhihu fetch returned no json")
+    title = (d.get("title") or "").strip()
+    author = (d.get("author") or "").strip()
+    date = datetime.date.today().isoformat()
+    cr = d.get("created")
+    try:
+        if isinstance(cr, (int, float)) and cr > 0:
+            date = datetime.datetime.fromtimestamp(cr, datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
+        elif isinstance(cr, str) and re.match(r"\d{4}-\d{2}-\d{2}", cr):
+            date = cr[:10]
+    except (TypeError, ValueError, OSError):
+        pass
+    meta = {"id": d.get("id") or "", "title": title or (author + " 的回答" if author else "知乎"),
+            "author": author, "source": url, "date": date}
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if d.get("type") == "zvideo" and d.get("video_url"):
+        raw = work / "video.mp4"
+        run(["curl", "-sSL", "-A", "Mozilla/5.0", "-e", "https://www.zhihu.com/", "--max-time", "900",
+             "-o", str(raw), d["video_url"]], timeout=960)
+        if not raw.is_file() or raw.stat().st_size < 1000:
+            raise SystemExit("zhihu zvideo download failed")
+        audio = work / "audio.mp3"
+        to_mp3(raw, audio)
+        return audio, meta
+    md = _html_to_md(d.get("content") or "")
+    if not md:
+        raise SystemExit("zhihu content is empty: " + url)
+    (out_dir / "transcript_cleaned.md").write_text(md + "\n", encoding="utf-8")
+    return None, meta
+
+
 def fetch_youtube(url, work):
     audio = work / "audio.mp3"
     env = dict(os.environ)
@@ -672,6 +749,8 @@ def main():
             media, meta = fetch_x(url, work)
         elif platform == "weixin":
             media, meta = fetch_weixin(url, work)
+        elif platform == "zhihu":
+            media, meta = fetch_zhihu(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     if not args.force:
