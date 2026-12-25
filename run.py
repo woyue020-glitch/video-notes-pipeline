@@ -36,6 +36,7 @@ KANPP_DIR = ROOT / "fetchers" / "kanpp"
 HONGGUO_DIR = ROOT / "fetchers" / "hongguo"
 X_DIR = ROOT / "fetchers" / "x"
 X_READ_PY = X_DIR / "x_read.py"
+WEIXIN_RESOLVE = ROOT / "fetchers" / "weixin" / "weixin_resolve.py"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -103,6 +104,8 @@ def detect(url):
         return "hongguo"
     if re.search(r"(?:^|//)(?:www\.|mobile\.)?(?:x|twitter)\.com/", u):
         return "x"
+    if "weixin.qq.com/sph/" in u or "channels.weixin.qq.com/finder-preview" in u:
+        return "weixin"
     raise SystemExit(f"unsupported link: {u}")
 
 
@@ -367,6 +370,60 @@ def fetch_x(url, work):
     return None, meta
 
 
+def fetch_weixin(url, work):
+    """WeChat Channels (视频号) share link -> audio.mp3 (Yuanbao parse + public feed API).
+
+    Video posts: download mp4 -> audio.mp3 (transcribe as usual).
+    Image/text (图文) posts: use the caption directly (media=None, text-only template).
+    """
+    out = run([sys.executable, str(WEIXIN_RESOLVE), url], timeout=180)
+    d = None
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            d = json.loads(line)
+            break
+    if not d:
+        raise SystemExit("weixin resolve returned no json")
+    desc = (d.get("description") or "").strip()
+    author = (d.get("author") or "").strip()
+    date = datetime.date.today().isoformat()
+    try:
+        ct = int(d.get("create_time") or 0)
+        if ct > 0:
+            date = datetime.datetime.fromtimestamp(ct, datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
+    except (TypeError, ValueError, OSError):
+        pass
+    first = re.split(r"[。！？!?\n]", desc, maxsplit=1)[0].strip() if desc else ""
+    title = strip_tags(first).rstrip("，,、；;：:—- ").strip()
+    if len(title) > 50:
+        title = title[:50].rstrip("，,、；;：:—- ").strip()
+    title = title or f"{author or d.get('id')} 的视频号"
+    meta = {"id": d.get("id") or "", "title": title, "author": author,
+            "source": d.get("share_url") or url, "date": date}
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    video_url = d.get("video_url")
+    if video_url:
+        raw = work / "video.mp4"
+        run(["curl", "-sSL", "-A", "Mozilla/5.0", "-e", "https://channels.weixin.qq.com/",
+             "--max-time", "900", "-o", str(raw), video_url], timeout=960)
+        if not raw.is_file() or raw.stat().st_size < 1000:
+            raise SystemExit("weixin video download failed")
+        audio = work / "audio.mp3"
+        to_mp3(raw, audio)
+        return audio, meta
+    if d.get("needs_cookie"):
+        raise SystemExit(
+            "weixin: 需要元宝 cookie（hy_user + hy_token）— 登录 yuanbao.tencent.com 后把完整 Cookie "
+            f"写到 {d.get('cookie_file')}（chmod 600），然后重试")
+    if desc:
+        print("weixin: no video url (" + str(d.get("video_error") or "")[:120] + ") — use caption text")
+        (out_dir / "transcript_cleaned.md").write_text(desc + "\n", encoding="utf-8")
+        return None, meta
+    raise SystemExit("weixin post has no video url and no caption: " + str(d.get("video_error") or "")[:160])
+
+
 def fetch_youtube(url, work):
     audio = work / "audio.mp3"
     env = dict(os.environ)
@@ -613,6 +670,8 @@ def main():
             media, meta = fetch_hongguo(url, work, ep)
         elif platform == "x":
             media, meta = fetch_x(url, work)
+        elif platform == "weixin":
+            media, meta = fetch_weixin(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     if not args.force:

@@ -22,7 +22,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | YouTube | Wrapper — `fetchers/youtube/` | yt-dlp SABR fork + PO-token provider |
 | 红果 (Hongguo) | Yes — `fetchers/hongguo/` | SDK playback chain (pure-JS v5) → decrypt → MP3 |
 | kanpp.tv | Yes — `fetchers/kanpp/` | Site API → m3u8 → ffmpeg HLS → MP4 |
-| 视频号 (WeChat Channels) | Method only — `fetchers/weixin/` | Parser website (no code; direct fetch is impossible) |
+| 视频号 (WeChat Channels) | Yes — `fetchers/weixin/` | 元宝代解析（需要元宝 cookie hy_user/hy_token）→ 预览 feed 接口 → 视频直链；图文用文案 |
 | X | Yes — `fetchers/x/` | Patched muse-xkit: public post/comments/thread/timeline/search/media, no login |
 
 ## Repo layout
