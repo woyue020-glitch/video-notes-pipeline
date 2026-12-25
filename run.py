@@ -38,6 +38,7 @@ X_DIR = ROOT / "fetchers" / "x"
 X_READ_PY = X_DIR / "x_read.py"
 WEIXIN_RESOLVE = ROOT / "fetchers" / "weixin" / "weixin_resolve.py"
 ZHIHU_DIR = ROOT / "fetchers" / "zhihu"
+WECHAT_MP_FETCH = ROOT / "fetchers" / "wechat_mp" / "wechat_mp_fetch.py"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -107,6 +108,8 @@ def detect(url):
         return "x"
     if "weixin.qq.com/sph/" in u or "channels.weixin.qq.com/finder-preview" in u:
         return "weixin"
+    if "mp.weixin.qq.com" in u:
+        return "gzh"
     if "zhihu.com" in u:
         return "zhihu"
     raise SystemExit(f"unsupported link: {u}")
@@ -501,6 +504,39 @@ def fetch_zhihu(url, work):
     return None, meta
 
 
+def fetch_gzh(url, work):
+    """WeChat Official Account (微信公众号) article via SSR page parse (no cookie)."""
+    out = run([sys.executable, str(WECHAT_MP_FETCH), url], timeout=120)
+    d = None
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            d = json.loads(line)
+            break
+    if not d:
+        raise SystemExit("wechat_mp fetch returned no json")
+    title = (d.get("title") or "").strip()
+    author = (d.get("author") or d.get("account") or "").strip()
+    date = datetime.date.today().isoformat()
+    cr = d.get("created")
+    try:
+        if isinstance(cr, (int, float)) and cr > 0:
+            date = datetime.datetime.fromtimestamp(cr, datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
+        elif isinstance(cr, str) and re.match(r"\d{4}-\d{2}-\d{2}", cr):
+            date = cr[:10]
+    except (TypeError, ValueError, OSError):
+        pass
+    meta = {"id": d.get("id") or "", "title": title or author or "微信公众号文章",
+            "author": author, "source": d.get("url") or url, "date": date}
+    md = _html_to_md(d.get("content") or "")
+    if not md:
+        raise SystemExit("wechat_mp content is empty: " + url)
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "transcript_cleaned.md").write_text(md + "\n", encoding="utf-8")
+    return None, meta
+
+
 def fetch_youtube(url, work):
     audio = work / "audio.mp3"
     env = dict(os.environ)
@@ -751,6 +787,8 @@ def main():
             media, meta = fetch_weixin(url, work)
         elif platform == "zhihu":
             media, meta = fetch_zhihu(url, work)
+        elif platform == "gzh":
+            media, meta = fetch_gzh(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     if not args.force:
