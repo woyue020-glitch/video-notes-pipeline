@@ -554,11 +554,6 @@ def main():
         v = getattr(args, k)
         if v is not None:
             meta[k] = v
-    if not str(meta.get("title") or "").strip():
-        base = str(meta.get("author") or "").strip() or "未命名笔记"
-        day = str(meta.get("date") or "").strip()
-        meta["title"] = f"{base}｜{day}" if day else base
-
     cfg = clean_api.load_config()
     if not cfg["api_key"]:
         raise SystemExit("no API key: see ../mp3-to-md/config.ini or CLEAN_API_* env vars")
@@ -607,6 +602,33 @@ def main():
         if mm:
             result = inject_mindmap_fm(result, mm)
             print(f"[mindmap] {len(mm)} chars", file=sys.stderr)
+
+    # 标题兜底：frontmatter title 为空 / 纯数字 id（aweme_id 等）→ 用 description；再不行 作者｜日期
+    head = result.split("\n---", 1)[0]
+
+    def _fm_str(key):
+        m = re.search(r"^" + key + r":\s*(.*?)\s*$", head, re.M)
+        if not m:
+            return ""
+        raw = m.group(1).strip()
+        try:
+            return str(json.loads(raw)).strip()
+        except Exception:  # noqa: BLE001
+            return raw.strip('"').strip()
+
+    cur_title = _fm_str("title")
+    if (not cur_title) or re.fullmatch(r"\d{6,}", cur_title):
+        new_title = _fm_str("description") or str(meta.get("description") or "").strip()
+        if not new_title:
+            base = str(meta.get("author") or "").strip() or "未命名笔记"
+            day = str(meta.get("date") or "").strip()
+            new_title = f"{base}｜{day}" if day else base
+        result = re.sub(r"^title:.*$", "title: " + json.dumps(new_title, ensure_ascii=False),
+                        result, count=1, flags=re.M)
+        meta["title"] = new_title
+        print(f"[title] fallback -> {new_title}", file=sys.stderr)
+    else:
+        meta["title"] = cur_title   # filename must follow the final frontmatter title
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -158,7 +158,7 @@ async function main() {
     const urls = (aweme.video && aweme.video.play_addr && aweme.video.play_addr.url_list) || [];
     if (!urls.length) throw new Error('play_addr.url_list empty in detail response');
     const author = ((aweme.author && aweme.author.nickname) || '').trim();
-    const title = (aweme.desc || aweme.aweme_id || 'video').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 60);
+    const title = (aweme.desc || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 60);
     const link = `https://www.douyin.com/video/${aweme.aweme_id}`;
     console.log(JSON.stringify({ aweme_id: aweme.aweme_id, author, link, title, urls: urls.length, url0: urls[0].slice(0, 90) + '...' }));
 
