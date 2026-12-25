@@ -17,7 +17,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | Platform | Has code? | How it works |
 | --- | --- | --- |
 | B站 (Bilibili) | Yes — `fetchers/bilibili/` | Web service: paste a link, get an MP3 |
-| 抖音 (Douyin) | Yes — `fetchers/douyin/` | Headless Chromium → detail API → MP4 (optional MP3) |
+| 抖音 (Douyin) | Yes — `fetchers/douyin/` | Detail API direct (`Origin: open.douyin.com`, 免签名) → fallback headless Chromium → MP4 (optional MP3) |
 | 小红书 (Xiaohongshu) | Yes — `fetchers/xiaohongshu/` | CDP (real Chromium) → video stream → MP3 |
 | YouTube | Wrapper — `fetchers/youtube/` | yt-dlp SABR fork + PO-token provider |
 | 红果 (Hongguo) | Yes — `fetchers/hongguo/` | SDK playback chain (pure-JS v5) → decrypt → MP3 |
@@ -37,7 +37,7 @@ video-notes-pipeline/
   run.py                        # one-shot: link -> download -> transcribe -> clean -> note -> publish
   fetchers/
     bilibili/                   # web service (bili_server.py + bili_fetch.js + index.html)
-    douyin/                     # douyin_video_fetch.js (headless Chromium → MP4)
+    douyin/                     # douyin_video_fetch.js (detail API direct → fallback headless Chromium → MP4)
     xiaohongshu/                # xhs_fetch.js + xhs_meta.js (CDP, port 9225)
     youtube/                    # youtube_fetch.sh (yt-dlp SABR fork) + yt-geturl.js helper
     kanpp/                      # kanpp_fetch.py (API → m3u8 → MP4)
@@ -168,7 +168,9 @@ May fail on:
 - Xiaohongshu: the page can hit a verification wall ("一直没拿到视频直链");
   retry, or reuse an already-downloaded `audio.mp3` — the remaining steps only
   need the audio.
-- Douyin: needs the logged-in Chromium profile in the sandbox.
+- Douyin: tries the detail API directly first (`Origin: https://open.douyin.com`, no signature);
+  falls back to headless Chromium + the logged-in profile in the sandbox. `filter_detail`
+  (status_self_see / core_dep) means the video is not visible to the anonymous API.
 - Sandbox suspended: wake/resume it first (the local web helper does this).
 - 视频号: needs your own Yuanbao cookie (hy_user + hy_token) in ~/.config/sph-download/yuanbao.cookie —
   when it expires the job fails with 「元宝 cookie 已失效」; re-login and update the file.
