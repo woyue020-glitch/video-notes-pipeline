@@ -40,7 +40,7 @@ video-notes-pipeline/
     youtube/                    # youtube_fetch.sh (yt-dlp SABR fork) + yt-geturl.js helper
     kanpp/                      # kanpp_fetch.py (API → m3u8 → MP4)
     hongguo/                    # hongguo_fetch.js (SDK playback chain, pure-JS v5) + NOTICE
-    weixin/                     # README only — the parser-website method
+    weixin/                     # weixin_resolve.py (元宝代解析 → preview feed API → 视频直链; needs Yuanbao cookie)
     x/                          # patched muse-xkit (public, read-only, no login)
   mp3-to-md/
     transcribe_chunks.py        # shared transcription (faster-whisper, resumable)
@@ -52,6 +52,9 @@ video-notes-pipeline/
   md-to-note/
     to_note.py                  # mp3-to-md output + metadata -> website-format note (API)
     prompts/note.md             # website note format template
+    prompts/note_text.md        # text-only posts (X, 视频号 图文) — sections without timestamps
+    prompts/summary.md          # 三段论摘要 (frontmatter summary:)
+    prompts/mindmap.md          # 论证结构导图 outline (frontmatter mindmap:)
     README.md
   notes/
     <platform>/<标题>.md        # website-format notes (output of md-to-note)
@@ -103,6 +106,9 @@ node hongguo_fetch.js 7708746364141718552 --ep 1 --out ./hongguo-770874636414171
 # X (public, read-only; see fetchers/x/README.md)
 python3 fetchers/x/scripts/xkit.py read <x-post-url>
 
+# WeChat Channels (needs your Yuanbao cookie — see fetchers/weixin/README.md)
+python3 fetchers/weixin/weixin_resolve.py "https://weixin.qq.com/sph/<id>"
+
 # Transcribe (any MP3/MP4)
 cd mp3-to-md && pip install -r requirements.txt
 python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
@@ -119,7 +125,7 @@ python3 run.py <url>          # any supported link (see "One-shot: run.py")
 ## One-shot: run.py
 
 ```bash
-python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / kanpp / Hongguo link
+python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / 视频号 / kanpp / Hongguo link
 python3 run.py <url> --no-publish # stop before pushing to the site repo
 python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
 python3 run.py '<url>#ep=2'       # same, via the #ep=N fragment (what the web page sends)
@@ -193,7 +199,7 @@ Requests carry a browser User-Agent by default.
 
 - Fetchers are independent modules. They share no code with each other;
   each declares its own dependencies; video fetchers output MP3/MP4,
-  while X outputs public post data/media and WeChat Channels is method-only. The one shared dependency, `chrome-remote-interface`, is declared
+  while X and WeChat Channels (视频号) output public post data/media through their own JSON resolvers. The one shared dependency, `chrome-remote-interface`, is declared
   per fetcher — nothing imports it from another fetcher's `node_modules`.
 - `mp3-to-md/transcribe_chunks.py` is the single shared stage and takes
   any ffmpeg-decodable file; it never knows which platform the audio came
