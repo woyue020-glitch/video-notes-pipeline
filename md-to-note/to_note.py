@@ -403,36 +403,36 @@ def _summary_input(body):
     return s
 
 
-def make_summary(body, cfg):
-    """Syllogism-style summary (prompts/summary.md); empty string on failure."""
+def _aux_call(template, label, body, cfg):
+    """One small model call (summary / mindmap); an empty result is retried once."""
     try:
-        prompt = load_template("summary")
+        prompt = load_template(template)
     except SystemExit:
         return ""
-    try:
-        out = clean_api.call_api(_summary_input(body), prompt, cfg).strip()
-    except Exception as e:  # noqa: BLE001
-        print(f"[summary] failed ({e}); skipped", file=sys.stderr)
-        return ""
-    out = re.sub(r"^```[a-zA-Z]*\n", "", out)
-    out = re.sub(r"\n```$", "", out).strip()
-    return out
+    for attempt in (1, 2):
+        try:
+            out = clean_api.call_api(_summary_input(body), prompt, cfg).strip()
+        except Exception as e:  # noqa: BLE001
+            print(f"[{label}] failed ({e}); skipped", file=sys.stderr)
+            return ""
+        out = re.sub(r"^```[a-zA-Z]*\n", "", out)
+        out = re.sub(r"\n```$", "", out).strip()
+        if out:
+            return out
+        if attempt == 1:
+            print(f"[{label}] empty result; retrying once", file=sys.stderr)
+    print(f"[{label}] empty result; skipped", file=sys.stderr)
+    return ""
+
+
+def make_summary(body, cfg):
+    """Syllogism-style summary (prompts/summary.md); empty string on failure."""
+    return _aux_call("summary", "summary", body, cfg)
 
 
 def make_mindmap(body, cfg):
     """Argument-structure outline (prompts/mindmap.md) for markmap; '' on failure."""
-    try:
-        prompt = load_template("mindmap")
-    except SystemExit:
-        return ""
-    try:
-        out = clean_api.call_api(_summary_input(body), prompt, cfg).strip()
-    except Exception as e:  # noqa: BLE001
-        print(f"[mindmap] failed ({e}); skipped", file=sys.stderr)
-        return ""
-    out = re.sub(r"^```[a-zA-Z]*\n", "", out)
-    out = re.sub(r"\n```$", "", out).strip()
-    return out
+    return _aux_call("mindmap", "mindmap", body, cfg)
 
 
 def inject_mindmap_fm(result, mindmap):
