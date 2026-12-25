@@ -72,8 +72,10 @@ video link
   → transcribe_chunks.py --language zh → transcript.txt
   → clean_api.py --template <faithful|digest|...> → 原文 Markdown
   → to_note.py --platform ... --title ... --author ... --source ... → notes/<platform>/<标题>.md
-     (header: title / author / source / date / duration / description,
+     (header: title / author / source / date / duration / description + optional summary / mindmap,
       body: ## mm:ss–mm:ss sections)
+  → text-only posts (X, 视频号 图文, 知乎 文章/回答/想法) skip download/transcribe/clean and
+     go straight to to_note.py with --template note_text (sections without timestamps)
   → reading site (separate project)
 ```
 
@@ -163,6 +165,10 @@ May fail on:
   need the audio.
 - Douyin: needs the logged-in Chromium profile in the sandbox.
 - Sandbox suspended: wake/resume it first (the local web helper does this).
+- 视频号: needs your own Yuanbao cookie (hy_user + hy_token) in ~/.config/sph-download/yuanbao.cookie —
+  when it expires the job fails with 「元宝 cookie 已失效」; re-login and update the file.
+- 知乎: plain HTTP from the sandbox IP is blocked (HTTP 403 / code 40362), so it is fetched with
+  headless Chromium + your Zhihu cookie (~/.config/zhihu.cookie); a login wall gives 「no js-initialData」.
 
 ## Configuration
 
