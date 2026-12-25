@@ -189,6 +189,18 @@ def douyin_video_id(url):
 
 
 XHS_ITEM_RE = re.compile(r"(?:item|explore)/([0-9a-f]{24})")
+XHS_LOGIN_TITLE_RE = re.compile(r"^\s*(log\s*in|login|\u767b\u5f55)", re.I)
+
+
+def _xhs_meta_ok(meta):
+    """False when xhs_meta landed on the login / verification page (junk title, no author/time)."""
+    if not meta:
+        return False
+    title = (meta.get("title") or "").strip()
+    href = (meta.get("href") or "").lower()
+    if not title or "/login" in href:
+        return False
+    return not XHS_LOGIN_TITLE_RE.match(title)
 
 
 def resolve_xhs_href(href):
@@ -219,17 +231,24 @@ def fetch_xhs(url, work_arg):
     except SystemExit:
         print("xhs_meta failed; will reuse cached audio if available", flush=True)
     resolved = resolve_xhs_href(meta.get("href"))
-    if not resolved:
-        print("xhs_meta failed or landed on a login/empty page; retrying once", flush=True)
+    for attempt in (2, 3):
+        if resolved and _xhs_meta_ok(meta):
+            break
+        print(f"xhs_meta failed or landed on a login/empty page; retrying ({attempt}/3)", flush=True)
         try:
             out2 = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
+            meta2 = {}
             for line in out2.splitlines():
                 line = line.strip()
                 if line.startswith("{"):
-                    meta = json.loads(line)
+                    meta2 = json.loads(line)
+            if meta2 and (_xhs_meta_ok(meta2) or not _xhs_meta_ok(meta)):
+                meta = meta2
             resolved = resolve_xhs_href(meta.get("href"))
         except SystemExit:
             pass
+    if not _xhs_meta_ok(meta):
+        raise SystemExit("xhs_meta kept landing on the login/empty page (3 tries) — retry later")
     href = resolved or meta.get("href") or ("" if meta else resolve_url(url))
     m = XHS_ITEM_RE.search(href or "")
     nid = m.group(1) if m else datetime.datetime.now().strftime("%Y%m%d%H%M%S")
@@ -246,22 +265,23 @@ def fetch_xhs(url, work_arg):
         # the direct discovery URL and always hits the verification wall.
         fetch_url = resolved or url
         run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
+    meta_ok = _xhs_meta_ok(meta)
     prev = {}
-    if not meta:
+    if not meta_ok:
         mp = work / "meta.json"
         if mp.is_file():
             try:
                 prev = json.loads(mp.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 prev = {}
-    title = (meta.get("title") or "").strip()
+    title = (meta.get("title") or "").strip() if meta_ok else ""
     title = re.sub(r"\s*[-\u2013\u2014|]\s*(rednote|\u5c0f\u7ea2\u4e66)\s*$", "", title, flags=re.I).strip()
     if not title or "\u6caaICP\u5907" in title:
-        title = (meta.get("desc") or "").strip()
+        title = (meta.get("desc") or "").strip() if meta_ok else ""
     title = strip_tags(title) or strip_tags(prev.get("title", "")) or nid
     date = datetime.date.today().isoformat()
     try:
-        if meta.get("timeMs"):
+        if meta_ok and meta.get("timeMs"):
             date = datetime.datetime.fromtimestamp(int(meta["timeMs"]) / 1000).date().isoformat()
         elif prev.get("date"):
             date = prev["date"]
@@ -270,7 +290,7 @@ def fetch_xhs(url, work_arg):
     return mp3, {
         "id": nid,
         "title": title,
-        "author": meta.get("nickname") or prev.get("author") or "",
+        "author": (meta.get("nickname") if meta_ok else "") or prev.get("author") or "",
         "source": url,
         "date": date,
     }
