@@ -1,0 +1,8 @@
+{
+  "name": "threads-fetch",
+  "private": true,
+  "description": "Threads post fetcher via headless Chromium (text + top-liked replies)",
+  "dependencies": {
+    "chrome-remote-interface": "^0.34.0"
+  }
+}

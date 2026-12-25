@@ -1,6 +1,6 @@
 # video-notes-pipeline
 
-Fetch video audio or public post media from ten platforms, transcribe it,
+Fetch video audio or public post media from eleven platforms, transcribe it,
 and turn it into a Markdown note. The video fetchers produce an MP3 (or, for
 kanpp.tv, an MP4); X is read-only public post/comments/thread/timeline/
 search/media access. The transcription stage is shared and source-agnostic.
@@ -8,11 +8,11 @@ The cleaned Markdown notes are published on a separate reading site — this
 repo is only the fetching + transcription pipeline.
 
 **User guide (Chinese):** [`docs/支持的视频平台与使用方法.md`](docs/支持的视频平台与使用方法.md)
-covers all ten platforms — how to use each one, what works, and what
+covers all eleven platforms — how to use each one, what works, and what
 doesn't. Start there if you just want to use the tools. This README is the
 developer view: repo layout, setup, and how the pieces fit together.
 
-## The ten platforms
+## The eleven platforms
 
 | Platform | Has code? | How it works |
 | --- | --- | --- |
@@ -26,6 +26,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | X | Yes — `fetchers/x/` | Patched muse-xkit: public post/comments/thread/timeline/search/media, no login |
 | 知乎 (Zhihu) | Yes — `fetchers/zhihu/` | Headless Chromium → page `js-initialData` (需要知乎 cookie)；文章/回答/想法→文案，zvideo→视频 |
 | 微信公众号 | Yes — `fetchers/wechat_mp/` | SSR 页面解析（`#js_content` / `msg_title` / `nickname` / `ct`），无需 cookie；数据中心 IP 可能遇到「环境异常」验证页 |
+| Threads | Yes — `fetchers/threads/` | 无头 Chromium（未登录可看正文 + 首批回复）→ text-only；高赞回复 → `## 高赞评论对比` |
 
 ## Repo layout
 
@@ -46,6 +47,7 @@ video-notes-pipeline/
     x/                          # patched muse-xkit (public, read-only, no login)
     zhihu/                      # zhihu_fetch.js (headless Chromium → js-initialData; 知乎 cookie)
     wechat_mp/                  # wechat_mp_fetch.py (mp.weixin.qq.com SSR 文章页 → JSON; no cookie)
+    threads/                    # threads_fetch.js (headless Chromium → 帖子正文 + 高赞回复)
   mp3-to-md/
     transcribe_chunks.py        # shared transcription (faster-whisper, resumable)
     clean_api.py                # transcript → cleaned Markdown via an OpenAI-compatible API
@@ -63,7 +65,7 @@ video-notes-pipeline/
   notes/
     <platform>/<标题>.md        # website-format notes (output of md-to-note)
   docs/
-    支持的视频平台与使用方法.md  # user guide for all ten platforms (Chinese)
+    支持的视频平台与使用方法.md  # user guide for all eleven platforms (Chinese)
 ```
 
 ## Pipeline
@@ -76,7 +78,7 @@ video link
   → to_note.py --platform ... --title ... --author ... --source ... → notes/<platform>/<标题>.md
      (header: title / author / source / date / duration / description + optional summary / mindmap,
       body: ## mm:ss–mm:ss sections)
-  → text-only posts (X, 视频号 图文, 知乎 文章/回答/想法, 微信公众号) skip download/transcribe/clean and
+  → text-only posts (X, 视频号 图文, 知乎 文章/回答/想法, 微信公众号, Threads) skip download/transcribe/clean and
      go straight to to_note.py with --template note_text (sections without timestamps)
   → reading site (separate project)
 ```
@@ -121,6 +123,9 @@ cd fetchers/zhihu && node zhihu_fetch.js "https://zhuanlan.zhihu.com/p/<id>"
 # WeChat Official Account article (SSR page parse, no cookie — see fetchers/wechat_mp/README.md)
 python3 fetchers/wechat_mp/wechat_mp_fetch.py "https://mp.weixin.qq.com/s/<id>"
 
+# Threads (logged-out headless Chromium — post text + top-liked replies; see fetchers/threads/README.md)
+cd fetchers/threads && node threads_fetch.js "https://www.threads.com/@user/post/<code>"
+
 # Transcribe (any MP3/MP4)
 cd mp3-to-md && pip install -r requirements.txt
 python3 transcribe_chunks.py --input out.mp3 --model <model-dir> \
@@ -137,7 +142,7 @@ python3 run.py <url>          # any supported link (see "One-shot: run.py")
 ## One-shot: run.py
 
 ```bash
-python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / 视频号 / 知乎 / 公众号 / kanpp / Hongguo link
+python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / X / 视频号 / 知乎 / 公众号 / Threads / kanpp / Hongguo link
 python3 run.py <url> --no-publish # stop before pushing to the site repo
 python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
 python3 run.py '<url>#ep=2'       # same, via the #ep=N fragment (what the web page sends)
@@ -176,6 +181,8 @@ May fail on:
   when it expires the job fails with 「元宝 cookie 已失效」; re-login and update the file.
 - 知乎: plain HTTP from the sandbox IP is blocked (HTTP 403 / code 40362), so it is fetched with
   headless Chromium + your Zhihu cookie (~/.config/zhihu.cookie); a login wall gives 「no js-initialData」.
+- Threads: logged-out Chromium shows the post + only a first batch of replies (more need login);
+  a blank page is retried, otherwise it errors 「no post/replies rendered」.
 
 ## Configuration
 

@@ -39,6 +39,7 @@ X_READ_PY = X_DIR / "x_read.py"
 WEIXIN_RESOLVE = ROOT / "fetchers" / "weixin" / "weixin_resolve.py"
 ZHIHU_DIR = ROOT / "fetchers" / "zhihu"
 WECHAT_MP_FETCH = ROOT / "fetchers" / "wechat_mp" / "wechat_mp_fetch.py"
+THREADS_DIR = ROOT / "fetchers" / "threads"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -112,6 +113,8 @@ def detect(url):
         return "gzh"
     if "zhihu.com" in u:
         return "zhihu"
+    if "threads.com/" in u or "threads.net/" in u:
+        return "threads"
     raise SystemExit(f"unsupported link: {u}")
 
 
@@ -557,6 +560,40 @@ def fetch_gzh(url, work):
     return None, meta
 
 
+def fetch_threads(url, work):
+    """Threads post (logged-out headless Chromium): text + top-liked replies."""
+    out = run(["node", "threads_fetch.js", url], cwd=THREADS_DIR, timeout=240)
+    d = None
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            d = json.loads(line)
+            break
+    if not d:
+        raise SystemExit("threads fetch returned no json")
+    text = (d.get("text") or "").strip()
+    if not text:
+        raise SystemExit("threads post has no text")
+    handle = (d.get("handle") or "").strip()
+    code = (d.get("code") or "").strip()
+    first = re.split(r"[。！？!?\n]", text, maxsplit=1)[0].strip()
+    title = strip_tags(first).rstrip("，,、；;：:—- ").strip()
+    if len(title) > 50:
+        title = title[:50].rstrip("，,、；;：:—- ").strip()
+    title = title or f"{handle} 的 Threads 帖子"
+    meta = {"id": code, "title": title, "author": handle,
+            "source": f"https://www.threads.com/@{handle}/post/{code}",
+            "date": datetime.date.today().isoformat()}
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "transcript_cleaned.md").write_text(text + "\n", encoding="utf-8")
+    replies = d.get("replies") or []
+    if replies:
+        (out_dir / "comments.json").write_text(
+            json.dumps({"text": text, "replies": replies[:20]}, ensure_ascii=False), encoding="utf-8")
+    return None, meta
+
+
 def fetch_youtube(url, work):
     audio = work / "audio.mp3"
     env = dict(os.environ)
@@ -638,7 +675,7 @@ def clean(transcript):
     return transcript.with_name(transcript.stem + "_cleaned.md")
 
 
-def make_note(cleaned, meta, platform, work, audio=None, template=None):
+def make_note(cleaned, meta, platform, work, audio=None, template=None, comments=None):
     meta = dict(meta)
     meta.pop("id", None)
     meta.setdefault("description", "")
@@ -651,6 +688,8 @@ def make_note(cleaned, meta, platform, work, audio=None, template=None):
         cmd += ["--audio", str(audio)]
     if template:
         cmd += ["--template", template]
+    if comments:
+        cmd += ["--comments", str(comments)]
     run(cmd, cwd=MD_TO_NOTE, timeout=2400)
     files = sorted((notes_dir / platform).glob("*.md"), key=lambda p: p.stat().st_mtime)
     if not files:
@@ -809,6 +848,8 @@ def main():
             media, meta = fetch_zhihu(url, work)
         elif platform == "gzh":
             media, meta = fetch_gzh(url, work)
+        elif platform == "threads":
+            media, meta = fetch_threads(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     if not args.force:
@@ -834,8 +875,10 @@ def main():
         cleaned = clean(transcript)
 
     log("4/5 to_note (API)")
+    cmt = work / "out" / "comments.json"
     note = make_note(cleaned, meta, platform, work, audio=media,
-                     template=("note_text" if media is None else None))
+                     template=("note_text" if media is None else None),
+                     comments=(cmt if platform == "threads" and cmt.is_file() else None))
     print("note:", note)
 
     if args.no_publish:

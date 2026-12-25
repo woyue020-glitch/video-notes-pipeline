@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+// threads_fetch.js — Threads 帖子 -> 正文 + 高赞回复（作者/赞数/文本）。
+// Logged-out headless Chromium renders the post and a first batch of replies;
+// more replies need a login ("Log in to see more replies").
+//
+// Usage: node threads_fetch.js <threads post url>
+// Env: THREADS_CDP_PORT (default 9250), THREADS_CDP_PROFILE, CHROME_BIN (default chromium)
+// Output: one JSON line {code, handle, text, age, replies:[{author, likes, text}]}
+const CDP = require('chrome-remote-interface');
+const { spawn } = require('child_process');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PORT = parseInt(process.env.THREADS_CDP_PORT || '9250', 10);
+const PROFILE = process.env.THREADS_CDP_PROFILE || '/data/home/threads-mp3/chrome-profile';
+const CHROME = process.env.CHROME_BIN || 'chromium';
+
+function parseCount(s) {
+  s = String(s || '').trim().replace(/,/g, '');
+  const m = s.match(/^([\d.]+)\s*([KkMm万wW]?)$/);
+  if (m) {
+    let n = parseFloat(m[1]);
+    const u = m[2].toLowerCase();
+    if (u === 'k') n *= 1000; else if (u === 'm') n *= 1000000; else if (u === '万' || u === 'w') n *= 10000;
+    return Math.round(n);
+  }
+  return 0;
+}
+
+function parseCard(txt) {
+  const lines = String(txt || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const ti = lines.indexOf('Translate');
+  if (ti < 0) return null;
+  let timeIdx = -1;
+  for (let i = 0; i < Math.min(ti, 6); i++) {
+    if (/^\d+\s*[hmd]$/i.test(lines[i]) || /^now$/i.test(lines[i])) { timeIdx = i; break; }
+  }
+  if (timeIdx <= 0) return null;
+  return {
+    author: lines[timeIdx - 1],
+    age: lines[timeIdx],
+    text: lines.slice(timeIdx + 1, ti).join('\n').trim(),
+    likes: parseCount(lines[ti + 1]),
+  };
+}
+
+(async () => {
+  const url = process.argv[2];
+  if (!url) { console.error('usage: node threads_fetch.js <threads post url>'); process.exit(2); }
+  const m0 = url.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+  const wantCode = m0 ? m0[2] : '';
+  const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+    '--mute-audio', `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`,
+    '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+  let client;
+  try {
+    for (let i = 0; i < 30; i++) { try { client = await CDP({ port: PORT }); break; } catch { await sleep(1000); } }
+    if (!client) throw new Error('cannot connect CDP on port ' + PORT);
+    const { Page, Runtime } = client;
+    await Page.enable();
+    await Page.navigate({ url });
+    await sleep(8000);
+    let data = null;
+    for (let attempt = 0; attempt < 8 && !data; attempt++) {
+      if (attempt > 0 && attempt % 2 === 1) {
+        try { await Page.navigate({ url }); await sleep(6000); } catch (e) {}
+      }
+      const expr = `(() => {
+        const seen = new Set(); const posts = [];
+        for (const a of document.querySelectorAll('a[href*="/post/"]')) {
+          const href = a.getAttribute('href') || '';
+          const m = href.match(/\\/@([^/]+)\\/post\\/([A-Za-z0-9_-]+)/);
+          if (!m || seen.has(m[2])) continue;
+          let e = a, txt = '';
+          for (let i = 0; i < 15 && e && e.parentElement; i++) {
+            e = e.parentElement;
+            const t = e.innerText || '';
+            if (t.includes('Translate') && t.length < 3000) { txt = t; break; }
+          }
+          if (!txt) continue;
+          seen.add(m[2]);
+          posts.push({ code: m[2], handle: m[1], txt });
+        }
+        return JSON.stringify({ posts, title: document.title });
+      })()`;
+      try {
+        const r = await Promise.race([
+          Runtime.evaluate({ returnByValue: true, expression: expr }),
+          sleep(15000).then(() => null),
+        ]);
+        const v = r && r.result && r.result.value;
+        if (v) {
+          const d = JSON.parse(v);
+          if (d.posts && d.posts.length) {
+            data = d.posts.map(p => ({ code: p.code, handle: p.handle, card: parseCard(p.txt) }));
+            data.title = d.title;
+            data.wantCode = wantCode;
+          }
+        }
+      } catch (e) {}
+      if (!data) await sleep(2000);
+    }
+    if (!data) throw new Error('no post/replies rendered (login wall or layout change): ' + url);
+    const root = data.find(p => p.code === data.wantCode) || data[0];
+    if (!root || !root.card) throw new Error('root post card not parsed: ' + url);
+    const replies = data.filter(p => p !== root && p.card && p.card.text)
+      .map(p => ({ author: p.card.author || p.handle, likes: p.card.likes, text: p.card.text }))
+      .sort((a, b) => b.likes - a.likes);
+    console.log(JSON.stringify({
+      code: root.code, handle: root.handle, text: root.card.text, age: root.card.age,
+      likes: root.card.likes, replies,
+    }));
+  } catch (e) {
+    console.error('threads_fetch: ' + (e && e.message));
+    process.exitCode = 1;
+  } finally {
+    try { if (client) await client.close(); } catch (e) {}
+    try { chrome.kill('SIGKILL'); } catch (e) {}
+  }
+})();

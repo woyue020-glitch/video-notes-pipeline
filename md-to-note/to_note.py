@@ -39,7 +39,7 @@ META_KEYS = ("title", "author", "source", "date", "duration", "description")
 PLATFORM_LABELS = {
     "bilibili": "B站", "douyin": "抖音", "xiaohongshu": "小红书",
     "youtube": "YouTube", "hongguo": "红果", "kanpp": "kanpp.tv",
-    "weixin": "视频号", "zhihu": "知乎", "gzh": "微信公众号", "x": "X", "mixed": "服务器文件",
+    "weixin": "视频号", "zhihu": "知乎", "gzh": "微信公众号", "threads": "Threads", "x": "X", "mixed": "服务器文件",
 }
 
 
@@ -534,6 +534,7 @@ def main():
     ap.add_argument("--audio", default=None, help="audio file for speaker diarization (optional)")
     ap.add_argument("--no-summary", action="store_true", help="skip the syllogism summary (frontmatter summary:)")
     ap.add_argument("--no-mindmap", action="store_true", help="skip the argument mindmap outline (frontmatter mindmap:)")
+    ap.add_argument("--comments", default=None, help="JSON {text, replies:[{author,likes,text}]} -> append '## 高赞评论对比' section")
     for k in META_KEYS:
         ap.add_argument(f"--{k}", default=None)
     args = ap.parse_args()
@@ -629,6 +630,23 @@ def main():
         print(f"[title] fallback -> {new_title}", file=sys.stderr)
     else:
         meta["title"] = cur_title   # filename must follow the final frontmatter title
+
+    if args.comments:
+        try:
+            cd = json.loads(Path(args.comments).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            cd = {}
+        rs = cd.get("replies") or []
+        if rs:
+            lines = ["【帖子正文】", str(cd.get("text") or "").strip(), "", "【高赞评论】"]
+            for i, r in enumerate(rs[:20], 1):
+                lines.append(f"{i}. {r.get('author', '')}（{r.get('likes', 0)} 赞）：{r.get('text', '')}")
+            cs = _aux_call("comments", "comments", "\n".join(lines), cfg)
+            if cs:
+                result = result.rstrip() + "\n\n## 高赞评论对比\n\n" + cs + "\n"
+                print(f"[comments] {len(cs)} chars", file=sys.stderr)
+        else:
+            print("[comments] no replies in comments json; skipped", file=sys.stderr)
 
     out_dir = Path(args.out_dir) / safe_name(args.platform)
     out_dir.mkdir(parents=True, exist_ok=True)
