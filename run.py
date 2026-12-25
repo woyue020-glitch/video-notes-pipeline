@@ -590,7 +590,7 @@ def fetch_threads(url, work):
     replies = d.get("replies") or []
     if replies:
         (out_dir / "comments.json").write_text(
-            json.dumps({"text": text, "replies": replies[:20]}, ensure_ascii=False), encoding="utf-8")
+            json.dumps({"text": text, "author": handle, "replies": replies[:20]}, ensure_ascii=False), encoding="utf-8")
     return None, meta
 
 

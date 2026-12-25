@@ -34,11 +34,17 @@ function parseCard(txt) {
     if (/^\d+\s*[hmd]$/i.test(lines[i]) || /^now$/i.test(lines[i])) { timeIdx = i; break; }
   }
   if (timeIdx <= 0) return null;
+  const author = lines[timeIdx - 1];
+  const tl = lines.slice(timeIdx + 1, ti);
+  // 作者自己的回复卡片会在正文前多出 "· / Author / handle / 21h" 几行 —— 去掉
+  while (tl.length && (/^[·•]$/.test(tl[0]) || tl[0] === 'Author' || tl[0] === author || /^\d+\s*[hmd]$/i.test(tl[0]))) tl.shift();
+  const isAuthor = tl !== lines.slice(timeIdx + 1, ti) || lines.slice(0, ti).includes('Author');
   return {
-    author: lines[timeIdx - 1],
+    author: author,
     age: lines[timeIdx],
-    text: lines.slice(timeIdx + 1, ti).join('\n').trim(),
+    text: tl.join('\n').trim(),
     likes: parseCount(lines[ti + 1]),
+    isAuthor: isAuthor,
   };
 }
 
@@ -101,9 +107,16 @@ function parseCard(txt) {
     if (!data) throw new Error('no post/replies rendered (login wall or layout change): ' + url);
     const root = data.find(p => p.code === data.wantCode) || data[0];
     if (!root || !root.card) throw new Error('root post card not parsed: ' + url);
+    const seenReply = new Set();
     const replies = data.filter(p => p !== root && p.card && p.card.text)
-      .map(p => ({ author: p.card.author || p.handle, likes: p.card.likes, text: p.card.text }))
-      .sort((a, b) => b.likes - a.likes);
+      .map(p => ({ author: p.card.author || p.handle, likes: p.card.likes, text: p.card.text, is_author: !!p.card.isAuthor }))
+      .sort((a, b) => b.likes - a.likes)
+      .filter(r => {                      // 同一评论可能以多张卡片出现：按作者+正文去重
+        const k = r.author + '\u0000' + r.text.replace(/\s+/g, '');
+        if (seenReply.has(k)) return false;
+        seenReply.add(k);
+        return true;
+      });
     console.log(JSON.stringify({
       code: root.code, handle: root.handle, text: root.card.text, age: root.card.age,
       likes: root.card.likes, replies,

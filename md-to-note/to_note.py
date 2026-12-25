@@ -638,9 +638,10 @@ def main():
             cd = {}
         rs = cd.get("replies") or []
         if rs:
-            lines = ["【帖子正文】", str(cd.get("text") or "").strip(), "", "【高赞评论】"]
+            lines = ["【帖子作者】" + str(cd.get("author") or ""), "【帖子正文】", str(cd.get("text") or "").strip(), "", "【高赞评论】"]
             for i, r in enumerate(rs[:20], 1):
-                lines.append(f"{i}. {r.get('author', '')}（{r.get('likes', 0)} 赞）：{r.get('text', '')}")
+                tag = "（作者本人）" if r.get("is_author") else ""
+                lines.append(f"{i}. {r.get('author', '')}{tag}（{r.get('likes', 0)} 赞）：{r.get('text', '')}")
             cs = _aux_call("comments", "comments", "\n".join(lines), cfg)
             if cs:
                 result = result.rstrip() + "\n\n## 高赞评论对比\n\n" + cs + "\n"
