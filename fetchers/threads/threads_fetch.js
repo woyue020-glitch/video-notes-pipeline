@@ -30,14 +30,15 @@ function parseCard(txt) {
   const ti = lines.indexOf('Translate');
   if (ti < 0) return null;
   let timeIdx = -1;
+  const AGE_RE = /^(now|just now|\d+\s*[hmdw]|\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})$/i;
   for (let i = 0; i < Math.min(ti, 6); i++) {
-    if (/^\d+\s*[hmd]$/i.test(lines[i]) || /^now$/i.test(lines[i])) { timeIdx = i; break; }
+    if (AGE_RE.test(lines[i])) { timeIdx = i; break; }
   }
   if (timeIdx <= 0) return null;
   const author = lines[timeIdx - 1];
   const tl = lines.slice(timeIdx + 1, ti);
   // 作者自己的回复卡片会在正文前多出 "· / Author / handle / 21h" 几行 —— 去掉
-  while (tl.length && (/^[·•]$/.test(tl[0]) || tl[0] === 'Author' || tl[0] === author || /^\d+\s*[hmd]$/i.test(tl[0]))) tl.shift();
+  while (tl.length && (/^[·•]$/.test(tl[0]) || tl[0] === 'Author' || tl[0] === author || AGE_RE.test(tl[0]))) tl.shift();
   const isAuthor = tl !== lines.slice(timeIdx + 1, ti) || lines.slice(0, ti).includes('Author');
   return {
     author: author,
@@ -85,7 +86,7 @@ function parseCard(txt) {
           seen.add(m[2]);
           posts.push({ code: m[2], handle: m[1], txt });
         }
-        return JSON.stringify({ posts, title: document.title });
+        return JSON.stringify({ posts, title: document.title, href: location.href });
       })()`;
       try {
         const r = await Promise.race([
@@ -98,7 +99,10 @@ function parseCard(txt) {
           if (d.posts && d.posts.length) {
             data = d.posts.map(p => ({ code: p.code, handle: p.handle, card: parseCard(p.txt) }));
             data.title = d.title;
-            data.wantCode = wantCode;
+            // share links (threads.com/share/<id>) redirect via JS to /@user/post/<code> —
+            // take the post code from the landed URL when the input had none
+            const hm = String(d.href || '').match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+            data.wantCode = wantCode || (hm ? hm[2] : '');
           }
         }
       } catch (e) {}
