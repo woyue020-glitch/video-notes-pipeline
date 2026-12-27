@@ -11,6 +11,17 @@
 const CDP = require('chrome-remote-interface');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const path = require('path');
+
+let OUT_FILE = '';
+function keepShot() {
+  // 失败时把验证墙/登录页截图留在工作目录里，方便事后判断（/tmp/xhs-page.png 会被下次运行覆盖）
+  try {
+    if (OUT_FILE && fs.existsSync('/tmp/xhs-page.png')) {
+      fs.copyFileSync('/tmp/xhs-page.png', path.join(path.dirname(OUT_FILE), 'xhs-page.png'));
+    }
+  } catch {}
+}
 
 const CHROME = process.env.CHROME_BIN || 'chromium';
 // Chrome profile + CDP port are configurable via env vars; the defaults
@@ -22,6 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   const noteUrl = process.argv[2];
   const outFile = process.argv[3];
+  OUT_FILE = outFile || '';
   const headed = process.argv.includes('--headed');
   if (!noteUrl || !outFile) {
     console.error('usage: node xhs_fetch.js <noteUrl> <outMp3> [--headed]');
@@ -64,6 +76,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   const guard = setTimeout(() => {
     console.error('超时，强制结束');
+    keepShot();
     try { chrome.kill('SIGKILL'); } catch {}
     process.exit(3);
   }, 300000);
@@ -232,6 +245,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
   process.exit(0);
 })().catch((e) => {
+  keepShot();
   console.error('ERROR: ' + (e && e.message ? e.message : e));
   process.exit(1);
 });
