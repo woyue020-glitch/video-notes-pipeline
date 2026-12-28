@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -95,6 +96,40 @@ def clean_orphan_chromes():
             continue
     if killed:
         print(f"[cleanup] killed {killed} orphan chromium process(es)", flush=True)
+    return killed
+
+
+PLATFORM_PROFILE_HINTS = {
+    "xiaohongshu": "xiaohongshu-mp3",
+    "threads": "threads-mp3",
+    "zhihu": "zhihu-mp3",
+    "douyin": "douyin-mp3",
+    "bilibili": "bili-mp3",
+}
+
+
+def kill_profile_chromes(platform):
+    """Before a fetcher spawns chromium, kill any chromium still holding that
+    fetcher's profile dir: chromium's singleton lock makes a fresh launch attach
+    to the stale browser (old page state / broken CDP) instead of starting clean."""
+    import glob
+    import signal
+
+    hint = PLATFORM_PROFILE_HINTS.get(platform)
+    if not hint:
+        return 0
+    killed = 0
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            cmd = open(d + "/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            if "chromium" not in cmd or "crashpad" in cmd or hint not in cmd:
+                continue
+            os.kill(int(d.rsplit("/", 1)[-1]), signal.SIGKILL)
+            killed += 1
+        except OSError:
+            continue
+    if killed:
+        print(f"[prep] killed {killed} stale chromium still on the {hint} profile", flush=True)
     return killed
 
 
@@ -317,7 +352,17 @@ def fetch_xhs(url, work_arg):
         # carries xsec_token) over the bare short link — otherwise xhs_fetch cannot build
         # the direct discovery URL and always hits the verification wall.
         fetch_url = resolved or url
-        run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
+        for attempt in (1, 2):
+            try:
+                run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
+                break
+            except SystemExit:
+                if mp3.is_file() and mp3.stat().st_size == 0:
+                    mp3.unlink()
+                if attempt == 2:
+                    raise
+                print("xhs_fetch failed; retrying once (2/2)", flush=True)
+                time.sleep(5)
     meta_ok = _xhs_meta_ok(meta)
     prev = {}
     if not meta_ok:
@@ -877,6 +922,10 @@ def main():
             print(f"published: {hit}")
             return 0
 
+    try:
+        kill_profile_chromes(platform)
+    except Exception:
+        pass
     log("1/5 download")
     if platform == "xiaohongshu":
         # 小红书：work 目录固定为 JOBS/xiaohongshu/<note_id>；已有 audio.mp3 就直接复用，不再重复下载
@@ -907,6 +956,10 @@ def main():
             media, meta = fetch_threads(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
+    try:
+        kill_profile_chromes(platform)  # 清掉 fetcher 没杀干净的 chrome（如 CDP 断开后残留）
+    except Exception:
+        pass
     if not args.force:
         hit = find_existing_note(platform, url, meta)
         if hit:
