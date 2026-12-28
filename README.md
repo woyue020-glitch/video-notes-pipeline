@@ -207,6 +207,10 @@ May fail on:
 The web page talks to a small Python service on the VPS (`/opt/video-notes-web`),
 which queues links and runs `run.py` in the sandbox one at a time:
 
+- **submit via the API, not `run.py` directly**: `/opt/video-notes-web/submit.sh [--force] <url> [url2 ...]`
+  queues links (`POST /api/run`), `/opt/video-notes-web/status.sh` shows box state + recent jobs.
+  Direct `instabox exec … run.py` bypasses the queue: no `jobs.jsonl` record and it can clash
+  with a queued job on the fixed CDP ports/profiles;
 - every finished job (ok or failed) is appended to `/opt/video-notes-web/jobs.jsonl`
   with url / status / step / exitCode / error / the full log — so failures can be
   inspected after restarts (override with `VNP_JOBS_LOG`);
