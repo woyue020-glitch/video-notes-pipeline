@@ -52,6 +52,52 @@ def log(msg):
     print(f"\n=== {msg}", flush=True)
 
 
+PIPELINE_PROFILE_HINTS = (
+    "/data/home/xiaohongshu-mp3/",
+    "/data/home/threads-mp3/",
+    "/data/home/zhihu-mp3/",
+    "/data/home/douyin-mp3/",
+    "/data/home/bili-mp3/",
+)
+
+
+def clean_orphan_chromes():
+    """Kill leftover chromium processes of this pipeline whose parent is gone (ppid == 1).
+
+    A fetcher normally kills its chromium in `finally`, but when the node process is
+    killed first (timeout, SIGKILL, interrupted exec) the browser is orphaned and keeps
+    holding RAM for days (and stoped instabox's idle pause from ever firing)."""
+    import glob
+    import signal
+
+    killed = 0
+    try:
+        uptime = float(open("/proc/uptime").read().split()[0])
+    except OSError:
+        return 0
+    hz = os.sysconf("SC_CLK_TCK")
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            stat = open(d + "/stat", encoding="utf-8", errors="replace").read()
+            f = stat[stat.rfind(")") + 2:].split()
+            if int(f[1]) != 1:  # alive fetcher's chromium has ppid == its node pid -> leave
+                continue
+            cmd = open(d + "/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            if "chromium" not in cmd or "crashpad" in cmd:
+                continue
+            if not any(h in cmd for h in PIPELINE_PROFILE_HINTS):
+                continue
+            if uptime - float(f[19]) / hz < 600:  # just started — not a leftover yet
+                continue
+            os.kill(int(d.rsplit("/", 1)[-1]), signal.SIGKILL)
+            killed += 1
+        except (OSError, ValueError, IndexError):
+            continue
+    if killed:
+        print(f"[cleanup] killed {killed} orphan chromium process(es)", flush=True)
+    return killed
+
+
 def run(cmd, cwd=None, timeout=None, env=None):
     print("$", " ".join(str(c) for c in cmd), flush=True)
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -796,6 +842,11 @@ def main():
     ap.add_argument("--force", action="store_true", help="ignore dedupe: re-run even if this url/id was already published")
     args = ap.parse_args()
 
+    try:
+        clean_orphan_chromes()
+    except Exception:
+        pass
+
     try:  # best-effort retention in the background (published 2d -> drop heavy; failed 7d -> remove)
         subprocess.Popen([sys.executable, str(ROOT / "cleanup_jobs.py")], cwd=ROOT,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -884,12 +935,20 @@ def main():
     if args.no_publish:
         log("5/5 publish skipped (--no-publish)")
         print("done:", note)
+        try:
+            clean_orphan_chromes()
+        except Exception:
+            pass
         return 0
 
     log("5/5 publish -> shipin-biji")
     dst = publish(note, meta["title"])
     (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     print("published:", dst)
+    try:
+        clean_orphan_chromes()
+    except Exception:
+        pass
     return 0
 
 
