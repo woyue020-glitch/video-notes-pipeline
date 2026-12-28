@@ -155,6 +155,13 @@ the local server) → pick the episode → submit (the page appends `#ep=N`).
 Links may be wrapped in share text — paste the whole text; the web page and
 the server extract the URL with a regex.
 
+Manual runs: if you redirect `run.py` output to a log, capture stderr too
+(`python3 run.py <url> > /tmp/x.log 2>&1`) — fetcher errors (`ERROR: …`,
+timeouts) are on stderr (`run.py` now also echoes a failed child's stderr to
+stdout, so a stdout-only redirect still shows it). Better: queue the link
+through the VPS service (`submit.sh`), whose job log merges both streams and
+is saved to `jobs.jsonl`.
+
 Does the whole chain: fetch -> transcribe -> clean_api.py (faithful) ->
 to_note.py -> copies the note into the site repo
 (`/data/home/shipin-biji-repo/src/content/notes/`) and pushes (auto-deploy).

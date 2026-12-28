@@ -102,7 +102,11 @@ def run(cmd, cwd=None, timeout=None, env=None):
     print("$", " ".join(str(c) for c in cmd), flush=True)
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
     if r.returncode != 0:
-        sys.stderr.write((r.stderr or "")[-2000:] + "\n")
+        err = (r.stderr or "")[-2000:]
+        if err:
+            sys.stderr.write(err + "\n")
+            # also on stdout: logs that only redirect stdout still get the child's ERROR lines
+            print(err, flush=True)
         raise SystemExit(f"command failed ({r.returncode}): {cmd[0]} {cmd[1] if len(cmd) > 1 else ''}")
     return r.stdout or ""
 
