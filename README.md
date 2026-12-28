@@ -174,10 +174,13 @@ in `finally`, but if the node process was killed first (timeout / SIGKILL) the
 browser would stay for days and hold RAM.
 
 Before and right after the download step, `run.py` also calls
-`kill_profile_chromes(platform)`: any chromium still holding that platform's
-profile dir is killed, because chromium's singleton lock would make a fresh
-launch attach to the stale browser (old page state / broken CDP). Xiaohongshu's
-download (`xhs_fetch.js`) also retries once on failure.
+`kill_profile_chromes(platform)`: orphaned chromium still holding that
+platform's profile dir is killed (root browser with `ppid == 1`, plus its
+tree), because chromium's singleton lock would make a fresh launch attach to
+the stale browser (old page state / broken CDP). A chromium whose parent is
+alive (a running fetcher) is left alone, so back-to-back runs cannot kill each
+other's browser. Xiaohongshu's download (`xhs_fetch.js`) also retries once on
+failure.
 
 Expected on the sandbox: `/data/home/models/whisper-small`,
 `/data/home/whisper-venv`, `mp3-to-md/config.ini` (API key) and the site repo.

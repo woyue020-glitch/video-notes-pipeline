@@ -109,27 +109,56 @@ PLATFORM_PROFILE_HINTS = {
 
 
 def kill_profile_chromes(platform):
-    """Before a fetcher spawns chromium, kill any chromium still holding that
-    fetcher's profile dir: chromium's singleton lock makes a fresh launch attach
-    to the stale browser (old page state / broken CDP) instead of starting clean."""
+    """Before a fetcher spawns chromium, kill any *orphaned* chromium still holding
+    that fetcher's profile dir — chromium's singleton lock makes a fresh launch
+    attach to the stale browser (old page state / broken CDP).
+
+    Only orphan trees are killed (root browser's parent is gone, ppid == 1). A
+    chromium whose parent is still alive belongs to a running fetcher and is left
+    alone, so consecutive / concurrent runs never kill each other's browser."""
     import glob
     import signal
 
     hint = PLATFORM_PROFILE_HINTS.get(platform)
     if not hint:
         return 0
-    killed = 0
+    procs = {}
     for d in glob.glob("/proc/[0-9]*"):
         try:
+            pid = int(d.rsplit("/", 1)[-1])
+            stat = open(d + "/stat", encoding="utf-8", errors="replace").read()
+            ppid = int(stat[stat.rfind(")") + 2:].split()[1])
             cmd = open(d + "/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
-            if "chromium" not in cmd or "crashpad" in cmd or hint not in cmd:
-                continue
-            os.kill(int(d.rsplit("/", 1)[-1]), signal.SIGKILL)
-            killed += 1
-        except OSError:
+        except (OSError, ValueError, IndexError):
             continue
+        procs[pid] = (ppid, cmd)
+    is_chrome = {pid for pid, (_, cmd) in procs.items() if "chromium" in cmd and "crashpad" not in cmd}
+    children = {}
+    for pid, (ppid, _) in procs.items():
+        children.setdefault(ppid, []).append(pid)
+
+    def tree(pid):
+        out = [pid]
+        for c in children.get(pid, []):
+            if c in is_chrome:
+                out.extend(tree(c))
+        return out
+
+    killed = 0
+    for pid in is_chrome:
+        ppid, cmd = procs[pid]
+        if ppid in is_chrome or ppid != 1:  # not a tree root, or its parent is still alive
+            continue
+        if hint not in cmd:
+            continue
+        for p in tree(pid):
+            try:
+                os.kill(p, signal.SIGKILL)
+                killed += 1
+            except OSError:
+                pass
     if killed:
-        print(f"[prep] killed {killed} stale chromium still on the {hint} profile", flush=True)
+        print(f"[prep] killed {killed} stale chromium process(es) still on the {hint} profile", flush=True)
     return killed
 
 
