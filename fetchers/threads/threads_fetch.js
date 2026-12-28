@@ -37,9 +37,10 @@ function parseCard(txt) {
   if (timeIdx <= 0) return null;
   const author = lines[timeIdx - 1];
   const tl = lines.slice(timeIdx + 1, ti);
+  const origLen = tl.length;
   // 作者自己的回复卡片会在正文前多出 "· / Author / handle / 21h" 几行 —— 去掉
   while (tl.length && (/^[·•]$/.test(tl[0]) || tl[0] === 'Author' || tl[0] === author || AGE_RE.test(tl[0]))) tl.shift();
-  const isAuthor = tl !== lines.slice(timeIdx + 1, ti) || lines.slice(0, ti).includes('Author');
+  const isAuthor = tl.length !== origLen || lines.slice(0, ti).includes('Author');
   return {
     author: author,
     age: lines[timeIdx],

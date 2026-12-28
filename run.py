@@ -59,6 +59,7 @@ PIPELINE_PROFILE_HINTS = (
     "/data/home/zhihu-mp3/",
     "/data/home/douyin-mp3/",
     "/data/home/bili-mp3/",
+    "/data/home/youtube-mp3/",
 )
 
 
@@ -105,6 +106,7 @@ PLATFORM_PROFILE_HINTS = {
     "zhihu": "zhihu-mp3",
     "douyin": "douyin-mp3",
     "bilibili": "bili-mp3",
+    "youtube": "youtube-mp3",
 }
 
 
@@ -168,8 +170,7 @@ def run(cmd, cwd=None, timeout=None, env=None):
     if r.returncode != 0:
         err = (r.stderr or "")[-2000:]
         if err:
-            sys.stderr.write(err + "\n")
-            # also on stdout: logs that only redirect stdout still get the child's ERROR lines
+            # stdout (not stderr): merged logs stay single-copy, stdout-only log redirects still see it
             print(err, flush=True)
         raise SystemExit(f"command failed ({r.returncode}): {cmd[0]} {cmd[1] if len(cmd) > 1 else ''}")
     return r.stdout or ""
@@ -381,11 +382,14 @@ def fetch_xhs(url, work_arg):
         # carries xsec_token) over the bare short link — otherwise xhs_fetch cannot build
         # the direct discovery URL and always hits the verification wall.
         fetch_url = resolved or url
+        shot = work / "xhs-page.png"  # 上一轮（含本次失败尝试）留下的验证墙截图：重试前清掉，避免误导
+        if shot.is_file():
+            shot.unlink()
         for attempt in (1, 2):
             try:
                 run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
                 break
-            except SystemExit:
+            except (SystemExit, subprocess.TimeoutExpired):
                 if mp3.is_file() and mp3.stat().st_size == 0:
                     mp3.unlink()
                 if attempt == 2:
