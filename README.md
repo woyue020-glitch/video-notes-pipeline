@@ -159,6 +159,13 @@ Does the whole chain: fetch -> transcribe -> clean_api.py (faithful) ->
 to_note.py -> copies the note into the site repo
 (`/data/home/shipin-biji-repo/src/content/notes/`) and pushes (auto-deploy).
 
+Before/after every run, `run.py` calls `clean_orphan_chromes()`: it kills
+leftover chromium processes of this pipeline (profile paths
+`xiaohongshu-mp3 / threads-mp3 / zhihu-mp3 / douyin-mp3 / bili-mp3`, parent gone
+i.e. `ppid == 1`, older than 10 minutes). A fetcher normally kills its chromium
+in `finally`, but if the node process was killed first (timeout / SIGKILL) the
+browser would stay for days and hold RAM.
+
 Expected on the sandbox: `/data/home/models/whisper-small`,
 `/data/home/whisper-venv`, `mp3-to-md/config.ini` (API key) and the site repo.
 Links are processed one at a time (fetchers use fixed CDP ports).
@@ -172,7 +179,11 @@ May fail on:
 
 - Xiaohongshu: the page can hit a verification wall ("一直没拿到视频直链");
   retry, or reuse an already-downloaded `audio.mp3` — the remaining steps only
-  need the audio.
+  need the audio. When `xhs_meta.js` keeps landing on the login/empty page
+  (3 tries) the run stops with 「xhs_meta kept landing on the login/empty page
+  (3 tries) — retry later」; retry later (it is an IP risk-control wall). On a
+  failed download the verification-wall screenshot is kept in the note's work
+  dir as `<work>/xhs-page.png` (see it before retrying).
 - Douyin: tries the detail API directly first (`Origin: https://open.douyin.com`, no signature);
   falls back to headless Chromium + the logged-in profile in the sandbox. `filter_detail`
   (status_self_see / core_dep) means the video is not visible to the anonymous API.
@@ -183,6 +194,26 @@ May fail on:
   headless Chromium + your Zhihu cookie (~/.config/zhihu.cookie); a login wall gives 「no js-initialData」.
 - Threads: logged-out Chromium shows the post + only a first batch of replies (more need login);
   a blank page is retried, otherwise it errors 「no post/replies rendered」.
+  Share links (`threads.com/share/<code>`) work too — the page JS-redirects to
+  `/@user/post/<code>` and the post code is taken from the landed URL.
+  Replies are de-duplicated and replies by the post author are tagged
+  「（作者本人）」; `to_note --comments` writes `## 高赞评论对比` at the end of the
+  note (after summary/mindmap, which only see the post text): quotes the
+  comment text verbatim, groups by the actual theme (not forced 支持/反对) and
+  marks 作者本人 replies as the author's own add-ons, not reader opinions.
+
+## VPS service notes (video-notes-web.py)
+
+The web page talks to a small Python service on the VPS (`/opt/video-notes-web`),
+which queues links and runs `run.py` in the sandbox one at a time:
+
+- every finished job (ok or failed) is appended to `/opt/video-notes-web/jobs.jsonl`
+  with url / status / step / exitCode / error / the full log — so failures can be
+  inspected after restarts (override with `VNP_JOBS_LOG`);
+- after 10 minutes with no queued/running job the service suspends the sandbox
+  on purpose (user pause: no cooldown, resets the consecutive max-run counter) —
+  `VNP_IDLE_SUSPEND_MIN` changes the delay;
+- sandbox cooldown times are shown in UTC+8 (北京时间).
 
 ## Configuration
 
