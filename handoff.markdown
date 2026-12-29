@@ -82,6 +82,25 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - 其它平台暂未启用；观察点：xhs_meta 第 1 次通过率 / 登录弹窗超时频次 / `300012 IP at risk`
 - 已实测：真实 xhs profile（`/data/home/xiaohongshu-mp3/chrome-profile`）配 moltskin 内核可跑通 xhs_meta（无登录弹窗）
 
+### 指纹对比（2026-12-29 实测，headless+CDP）
+
+| 项 | 系统 chromium | Moltskin 内核 |
+| --- | --- | --- |
+| UA | `HeadlessChrome/154 · X11; Linux x86_64` | `Chrome/159 · Windows NT 10.0; Win64` |
+| platform | `Linux x86_64` | `Win32` |
+| languages | `en-US, en` | `zh-CN, zh` |
+| 时区 | `UTC` (offset 0) | `Asia/Shanghai` (offset -480) |
+| screen | `800x600@1` | `1920x1080@1` |
+| hardwareConcurrency / deviceMemory | 4 / — | 8 / 8 |
+| WebGL | `ANGLE (Google, Vulkan … SwiftShader …)` | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 … Direct3D11 …)` |
+| canvas toDataURL | 29650 B | 29910 B（噪声生效，同会话内稳定） |
+| navigator.webdriver | false | false |
+
+- **坑：不加 `--enable-unsafe-swiftshader` 时 Moltskin 的 WebGL 是 null**（无 GPU 环境）。已写进 wrapper 的 flag 列表；加完 WebGL 正常返回伪装的 RTX 3060
+- canvas 噪声同一会话内两次 `toDataURL` 结果一致（不会每次请求变）
+- 改不了的：底层仍是 Linux 沙盒、出口是 RackNerd LA 的机房 IP（红书 `300012 IP at risk` 的主因之一）
+- wrapper：`/data/home/moltskin/moltskin-chrome.sh`（一个可复用的 `CHROME_BIN`；`TZ=Asia/Shanghai`、Windows-Chrome159 指纹 + `--enable-unsafe-swiftshader`）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
