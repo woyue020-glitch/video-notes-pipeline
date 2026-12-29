@@ -56,7 +56,7 @@ def log(msg):
 PIPELINE_PROFILE_HINTS = (
     "/data/home/xiaohongshu-mp3/",
     "/data/home/threads-mp3/",
-    "/data/home/zhihu-mp3/",
+    "/tmp/zhihu-cdp-profile",  # zhihu_fetch.js default: path.join(os.tmpdir(), 'zhihu-cdp-profile')
     "/data/home/douyin-mp3/",
     "/data/home/bili-mp3/",
     "/data/home/youtube-mp3/",
@@ -103,7 +103,7 @@ def clean_orphan_chromes():
 PLATFORM_PROFILE_HINTS = {
     "xiaohongshu": "xiaohongshu-mp3",
     "threads": "threads-mp3",
-    "zhihu": "zhihu-mp3",
+    "zhihu": "zhihu-cdp-profile",
     "douyin": "douyin-mp3",
     "bilibili": "bili-mp3",
     "youtube": "youtube-mp3",
