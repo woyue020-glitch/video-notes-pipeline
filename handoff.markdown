@@ -88,6 +88,24 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
    （曾误杀 j6 的 chrome）。
 7. 遗留 chromium 曾占 3.7GB（>1 天孤儿）；现已一次性清过 + `clean_orphan_chromes` 每次 run 自动清。
 
+## 沙盒清理记录（2026-12-29）
+
+另一 session 按审计清单清过，`/data` 现在 16G 用 / 3.9G 可用（81%）：
+
+- **已删**（~370M）：`liteloadercc-eval-20261228`（136M）、`douyin-api-test`（105M）、`hkj-yue-test`（67M）、
+  `crisp-eval-20261217`（28M）、`kr-wave1`（24M）、`video-notes-handoff`（11M）、独立 `/data/home/mp3-to-md`（30M，无独一份配置）、
+  `runpy-*.log`
+- **保留（别删）**：`material-pipeline`（576M，雪梨课程流水线的验收副本：百度网盘授权/飞书归档/第181课验收记录）、
+  `Library` + `xwechat_files`（个人微信数据）、`yt-pot-venv`、`diarization`、五个平台 profile、`whisper-venv`、`models`、
+  `china-market-research`、`mofcom-backfill`、`vnp-push/video-notes-pipeline`、`shipin-biji-repo`
+- **`pipeline-jobs`（129M）**：不手动清 —— `cleanup_jobs.py` 自动管（已发布 >2 天删重中间产物、保留 notes/meta.json/PUBLISHED，
+  小红书目录保留以复用 audio；失败/未发布 >7 天整目录删）。先看清单可 `python3 cleanup_jobs.py --dry-run`
+- **VPS `/opt/video-notes-web` 没闲置、别删**（2026-12-29 仍 active，jobs.jsonl 里有当天 j3–j6 记录）
+- zhihu profile 实际是 `/tmp/zhihu-cdp-profile`（`zhihu_fetch.js` 默认 `os.tmpdir()`），不是 `/data/home/zhihu-mp3`（不存在）；
+  `run.py` 的 hint 已修正（`6cf7281`）
+- 本地 repo：scratch 归档到 `archive/vnp-edit-scratch-2026-12-29/`；根目录 41 张旧调试截图（5.5MB）、重复的 `instabox-proxy-kit-*.zip`、
+  archive 里 8 张忽略截图已删
+
 ## 常用命令
 
 ```bash
