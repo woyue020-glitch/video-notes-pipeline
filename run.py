@@ -338,10 +338,26 @@ def resolve_xhs_href(href):
     return ""
 
 
+MOLTSKIN_CHROME = Path("/data/home/moltskin/moltskin-chrome.sh")
+
+
+def _xhs_env():
+    """小红书试点（2026-12-29 起）：用 Moltskin 反检测 Chromium 内核 + 中文时区
+    （默认 chromium headless 是 HeadlessChrome/Linux/UTC/800x600，容易被红书风控）。
+    VNP_XHS_MOLTSKIN=0 可一键回退系统 chromium。"""
+    if os.environ.get("VNP_XHS_MOLTSKIN", "1") == "0" or not MOLTSKIN_CHROME.is_file():
+        return None
+    env = dict(os.environ)
+    env["CHROME_BIN"] = str(MOLTSKIN_CHROME)
+    env.setdefault("TZ", "Asia/Shanghai")
+    return env
+
+
 def fetch_xhs(url, work_arg):
+    env = _xhs_env()
     meta = {}
     try:
-        out = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
+        out = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300, env=env)
         for line in out.splitlines():
             line = line.strip()
             if line.startswith("{"):
@@ -354,7 +370,7 @@ def fetch_xhs(url, work_arg):
             break
         print(f"xhs_meta failed or landed on a login/empty page; retrying ({attempt}/3)", flush=True)
         try:
-            out2 = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300)
+            out2 = run(["node", "xhs_meta.js", url], cwd=XHS_DIR, timeout=300, env=env)
             meta2 = {}
             for line in out2.splitlines():
                 line = line.strip()
@@ -387,7 +403,7 @@ def fetch_xhs(url, work_arg):
             shot.unlink()
         for attempt in (1, 2):
             try:
-                run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900)
+                run(["node", "xhs_fetch.js", fetch_url, str(mp3)], cwd=XHS_DIR, timeout=900, env=env)
                 break
             except (SystemExit, subprocess.TimeoutExpired):
                 if mp3.is_file() and mp3.stat().st_size == 0:
