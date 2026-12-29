@@ -119,13 +119,33 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         fs.writeFileSync('/tmp/xhs-page.png', Buffer.from(shot.data, 'base64'));
       } catch (e) { console.log(JSON.stringify({ shotError: String(e.message).slice(0, 120) })); }
 
+      // 未登录访问时 rednote 可能弹「Log in」弹窗挡住播放器 —— 关掉它再轮询直链
+      const dismissLogin = async () => {
+        try {
+          const dr = await withTimeout(Runtime.evaluate({
+            expression: `(() => {
+              const sels = ['.close-circle', '.close-mask-dark', '.close-box'];
+              for (const s of sels) { const e = document.querySelector(s); if (e) { try { e.click(); } catch {} return s; } }
+              document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+              return 'Escape';
+            })()`,
+            returnByValue: true,
+          }), 8000, 'dismiss');
+          return dr.result && dr.result.value;
+        } catch (e) { return 'err:' + String(e.message).slice(0, 60); }
+      };
+      console.log(JSON.stringify({ dismissLogin: await dismissLogin() }));
+
       // Poll for the video's direct play URL: media requests first, then the
       // __INITIAL_STATE__ blob as a fallback. The <video> element itself only
       // carries a blob: URL (MSE streaming), which ffmpeg cannot use.
       let playUrl = '';
       let title = '';
       for (let i = 0; i < 90; i++) {
-        if (i % 10 === 0) console.log(JSON.stringify({ iter: i }));
+        if (i % 10 === 0) {
+          console.log(JSON.stringify({ iter: i }));
+          if (i > 0) await dismissLogin();
+        }
         // If the app bounced us off the note page (e.g. to a login page),
         // go back to the note.
         try {
