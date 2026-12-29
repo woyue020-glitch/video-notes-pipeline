@@ -1,0 +1,110 @@
+# handoff — video-notes pipeline（视频笔记流水线）
+
+给接手的人/模型看的交接说明：读完这一份就能独立跑下一轮。
+最后更新：2026-12-29（UTC）
+
+## 是什么
+
+链接 → 音频/正文 → whisper 转写 → LLM 清洗 → 笔记（摘要 / 导图 / Threads 高赞评论对比）
+→ 推到 `shipin-biji` 站点（Astro + Cloudflare Pages 自动部署，https://shipin-biji.pages.dev ）。
+
+## 环境
+
+| 东西 | 位置 |
+| --- | --- |
+| 沙盒 | instabox `box-bc73aa`（本机 wrapper `./instabox-woyue020`；工作目录 `D:\PARK\instantboxService`） |
+| VPS | `root@198.44.20.203`（ssh key `~/.ssh/racknerd_198.44.20.203_ecdsa`） |
+| 服务 | VPS `video-notes-web.service`（`/opt/video-notes-web/video-notes-web.py`，:8880） |
+| 页面 | https://shipin-biji.pages.dev/pipeline （Pages Function 反代到 VPS） |
+| pipeline 仓库 | `woyue020-glitch/video-notes-pipeline` → 沙盒 `/data/home/vnp-push/video-notes-pipeline` |
+| site 仓库 | `woyue020-glitch/shipin-biji` → 沙盒 `/data/home/shipin-biji-repo`（推 main 自动部署） |
+
+沙盒被挂起（空闲 / cooldown）后：`./instabox-woyue020 resume box-bc73aa`，或调 VPS `GET /api/wake`。
+沙盒空闲 10 分钟会被服务 `idle_suspender` **主动 pause**（正常 pause：不产生 cooldown，会清「连续 max-run」计数）。
+
+## 唯一入口：VPS 队列（不要再直接 `run.py`）
+
+```bash
+# 提交（可一次多个链接，支持 --force）
+ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 \
+    '/opt/video-notes-web/submit.sh "<url1>" ["<url2>"] [--force]'      # → {"ids":["jN"]}
+
+# 状态（box 状态 + 最近 job：id / status / step / url / error）
+ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 '/opt/video-notes-web/status.sh'
+
+# 历史日志（每个 job 结束/失败都追加一条，含完整 log）
+ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/video-notes-web/jobs.jsonl'
+```
+
+- worker 是**单线程串行**：一次只跑一个 job（自动唤醒沙盒、去重、发布）
+- **不要**在沙盒里直接 `instabox exec … run.py`：不进队列、`jobs.jsonl` 没记录，而且可能跟队列任务抢固定的 CDP 端口/Chrome profile
+- 不要随便 `systemctl restart video-notes-web`：重启会清空内存里的 job 列表（`jobs.jsonl` 还在），并会打断正在跑的 job；重启前先确认队列空
+- `run.py` 手工跑也可以（`python3 run.py <url> [--no-publish] [--force]`），但日志重定向要带 stderr：`> x.log 2>&1`
+
+## 服务端行为（video-notes-web.py）
+
+- `jobs.jsonl`：job 结束追加 `at/id/url/force/status/step/exitCode/error/note/log`（可用 `VNP_JOBS_LOG` 改路径）
+- `idle_suspender`：无排队/运行 job 且空闲 `VNP_IDLE_SUSPEND_MIN`（默认 10）分钟 → `instabox suspend`（正常 pause，不产生 cooldown）
+- cooldown 时间显示为**北京时间（UTC+8）**（`_cooldown_cn`）
+- `cleanup_loop`：每 6h 在 box running 时跑 `cleanup_jobs.py`
+- `/api/wake`、`/api/run`（`{"links":"…","force":false}`，header `X-Pipeline-Token`）、`/api/state`、`/api/episodes`
+
+## 已支持的平台（11）
+
+抖音、小红书、B站、YouTube、X（text-only 推文/图文）、视频号（元宝 cookie）、知乎（cookie）、
+微信公众号（SSR）、Threads（text-only） 、kanpp.tv、红果。
+
+细节：`README.md`、`docs/支持的视频平台与使用方法.md`、`fetchers/<平台>/README.md`。
+
+- 笔记 frontmatter：`title/author/source/date/duration/description/platform` + `summary`（三段论）+ `mindmap`（markmap）
+- Threads 额外：正文末尾 `## 高赞评论对比`（引用评论原文 ≤120 字、按实际主题分组、`（作者本人）` 标注）
+- 纯文字帖（X/视频号图文/知乎/公众号/Threads）跳过下载/转写/清洗，走 `note_text` 模板
+
+## 最近改动（2026-12-27 ~ 29）
+
+- Threads 支持（含 `threads.com/share/<code>` 分享链接、回复去重、is_author 修正）
+- 小红书：`xhs_meta` 3 次重试 + `_xhs_meta_ok`、标题兜底、`xhs_fetch` 失败重试 1 次、失败截图 `<work>/xhs-page.png`、
+  **关闭未登录登录弹窗**（`.close-circle` / `.mask` / Escape，轮询每 10 轮再试）
+- `run.py`：`clean_orphan_chromes()`（run 前后杀 ppid==1 且 >10min 的 pipeline chromium）、
+  `kill_profile_chromes(platform)`（下载前后杀同 profile 的**孤儿树**；不动活的 fetcher 浏览器）、
+  profile hints 覆盖 xhs/threads/zhihu/douyin/bilibili/youtube
+- VPS：`jobs.jsonl`、`idle_suspender`、UTC+8 cooldown、`submit.sh` / `status.sh`
+- site：`content.config.ts` 枚举 + `index.astro` platforms 加了 知乎 / 微信公众号 / Threads / 截图整理
+
+## 已知问题 / 待办
+
+1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
+   （`取不到任务日志`）；但 resume 后盒内进程继续跑完并发布。**不是** `idle_suspender`（journal 无 `[idle]`）——
+   怀疑是 instabox 自己的 auto idle pause 把 background exec 判成空闲。若复现：跑 job 期间定时 touch / 查 instabox 文档。
+2. **小红书登录墙**：profile 从没登录过（只有游客 cookie `a1/gid/…`；`web_session` 是游客 session）。
+   rednote 会随机弹 `Log in` 弹窗挡播放器 → `xhs_fetch` 轮询不到直链 → 300s 超时 → 重试仍超时（"xhs_fetch failed"）。
+   现在会先尝试点掉弹窗；根治 = 给 `/data/home/xiaohongshu-mp3/chrome-profile` 登一次账号（需要用户提供 cookie 或 headed 登录）。
+3. **`xhs_meta kept landing on the login/empty page (3 tries)`**：间歇性 IP 风控，过一阵重试即可。
+4. **平台值越界会让全站部署失败**：`platform` 必须同时出现在 `src/content.config.ts` 的 `z.enum` 和
+   `src/pages/index.astro` 的 `platforms`；否则 Astro build ↑ `InvalidContentEntryDataError` → Cloudflare 不部署
+   （2026-12-28 「截图整理」就卡过一次，卡了 9 条笔记）。
+5. 偶发 `WebSocket is not open: readyState 3 (CLOSED)`（CDP 断）——`xhs_meta` 3 次重试 / `xhs_fetch` 1 次重试兜住。
+6. **别误杀别人的 chrome**：`kill_profile_chromes` 只杀孤儿树（root 浏览器 ppid==1）；无差别杀会把正在跑的 fetcher 杀掉
+   （曾误杀 j6 的 chrome）。
+7. 遗留 chromium 曾占 3.7GB（>1 天孤儿）；现已一次性清过 + `clean_orphan_chromes` 每次 run 自动清。
+
+## 常用命令
+
+```bash
+# 站点部署状态
+ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 \
+  'systemctl status video-notes-web --no-pager | head -5'
+
+# 在沙盒里看 site repo 的 CI
+./instabox-woyue020 exec --timeout 60 box-bc73aa -- bash -c \
+  'cd /data/home/shipin-biji-repo && gh run list --limit 5'
+
+# 本地工作副本（无 remote，只做编辑）；改完要 cp 到沙盒 repo 再 commit/push
+#   D:\PARK\instantboxService：vnp-edit/（编辑区）、pipeline-docs/（文档镜像）、video-notes-web.py
+```
+
+## 相关文件
+
+- 本地：`vnp-edit/run.py`、`vnp-edit/threads_fetch.js`、`vnp-edit/xhs_fetch.js`、`video-notes-web.py`
+- 沙盒：`/data/home/vnp-push/video-notes-pipeline/`（run.py + fetchers + md-to-note + mp3-to-md）
+- 记忆：`~/.claude/projects/D--PARK-instantboxService/memory/`（instabox cooldown 规则等）
