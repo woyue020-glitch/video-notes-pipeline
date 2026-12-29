@@ -71,6 +71,17 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - VPS：`jobs.jsonl`、`idle_suspender`、UTC+8 cooldown、`submit.sh` / `status.sh`
 - site：`content.config.ts` 枚举 + `index.astro` platforms 加了 知乎 / 微信公众号 / Threads / 截图整理
 
+## 小红书 Moltskin 试点（2026-12-29 起）
+
+- 背景：默认 chromium headless 的指纹是 `HeadlessChrome/154 · Linux · UTC · 800x600 · en-US`，容易吃红书风控
+  （登录弹窗 / `xhs_meta kept landing on login/empty page` / 300s 超时）
+- 试点：`run.py` 里 `_xhs_env()` 给 `xhs_meta.js` / `xhs_fetch.js` 传
+  `CHROME_BIN=/data/home/moltskin/moltskin-chrome.sh` + `TZ=Asia/Shanghai`（wrapper 带 `--moltskin-*` flags：
+  Windows-Chrome 159 指纹、zh-CN、1920x1080、canvas/audio 噪声等）；`VNP_XHS_MOLTSKIN=0` 可一键回退系统 chromium
+- 内核：`/data/home/moltskin/moltskin-chromium/chrome`（Chromium 159.0.8154.113 补丁版，SHA-256 校验过；总 766MB）
+- 其它平台暂未启用；观察点：xhs_meta 第 1 次通过率 / 登录弹窗超时频次 / `300012 IP at risk`
+- 已实测：真实 xhs profile（`/data/home/xiaohongshu-mp3/chrome-profile`）配 moltskin 内核可跑通 xhs_meta（无登录弹窗）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
