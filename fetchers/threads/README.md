@@ -9,7 +9,9 @@ node fetchers/threads/threads_fetch.js "https://www.threads.com/@user/post/<code
 node fetchers/threads/threads_fetch.js "https://www.threads.com/share/<code>"   # 分享链接（JS 跳到 /@user/post/<code>）
 ```
 
-输出一行 JSON：`{code, handle, text, age, likes, replies:[{author, likes, text, is_author}]}`（replies 按赞数去重、降序）。
+输出一行 JSON：`{code, handle, text, age, likes, images:[url…], replies:[{author, likes, text, is_author, images:[…]}]}`（replies 按赞数去重、降序）。
+
+- 图片：卡片里的 `img`（排除 alt 含 `profile picture` 的头像）→ 优先取 `srcset` 第一项（`dst-jpg_e35_tt6`，无尺寸上限、比 `src` 的 `s320x320` 大约 10 倍）；`run.py` 把它下载到 `work/images/threads-<code>-N.jpg`（原帖图片 + 作者补充回复的图片，按 URL 去重），写 `out/images.json`，在笔记正文（`## 高赞评论对比` 之前）插入 `![原帖图片 N](/images/threads-<code>-N.jpg)`，发布时复制到站点 `public/images/`。不做识图/OCR。
 
 - 分享链接（`threads.com/share/<code>`）没有 `@user/post/<code>`：脚本从跳转后的 `location.href` 取 post code（老帖日期是绝对日期 `08/28/25` 这种，也认）
 - 回复去重：同一条评论可能以多张卡片出现，按「作者+正文」去重

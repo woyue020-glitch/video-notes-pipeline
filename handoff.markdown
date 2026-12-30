@@ -130,6 +130,13 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   - 注意：to_note 每次输出的标题会变（同篇多次跑出过 3 种标题），换标题=换 slug/URL；且新提示词偶尔仍会少标题
     （一次跑丢了 `06:12/09:27`），重跑一次即 59/59 —— 生成后最好检查 `^## mm:ss` 数量 = 源文小节数
 
+## 2026-12-31 Threads 帖子图片
+
+- `threads_fetch.js` 收集卡片里的图片（排除头像 alt=profile picture），优先 `srcset` 的高分辨率 URL（`dst-jpg_e35_tt6`，比 `src` 的 s320x320 大 ~10 倍）
+- `run.py`：下载到 `work/images/threads-<code>-N.jpg`（原帖 + 作者补充回复，按 URL 去重）→ `out/images.json` → 笔记正文（`## 高赞评论对比` 前）插入 `![原帖图片 N](/images/…)` → 发布时复制到站点 `public/images/`（`git add public/images`）
+- 不做识图/OCR（用户要求“直接存图”）；示例：《Marketing与GTM快速入门框架》带 6 张原帖图
+- 注意：Threads 的 `Runtime.evaluate` 偶发卡死（同 rednote），threads_fetch 有 15s race + 重试；probe 里也遇到两次
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error

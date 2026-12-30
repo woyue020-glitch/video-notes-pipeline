@@ -26,7 +26,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | X | Yes — `fetchers/x/` | Patched muse-xkit: public post/comments/thread/timeline/search/media, no login |
 | 知乎 (Zhihu) | Yes — `fetchers/zhihu/` | Headless Chromium → page `js-initialData` (需要知乎 cookie)；文章/回答/想法→文案，zvideo→视频 |
 | 微信公众号 | Yes — `fetchers/wechat_mp/` | SSR 页面解析（`#js_content` / `msg_title` / `nickname` / `ct`），无需 cookie；数据中心 IP 可能遇到「环境异常」验证页 |
-| Threads | Yes — `fetchers/threads/` | 无头 Chromium（未登录可看正文 + 首批回复）→ text-only；高赞回复 → `## 高赞评论对比` |
+| Threads | Yes — `fetchers/threads/` | 无头 Chromium（未登录可看正文 + 首批回复）→ text-only；高赞回复 → `## 高赞评论对比`；帖子图片（原帖 + 作者补充）下载到站点 `public/images/threads-<code>-N.jpg`，正文用 `![原帖图片 N](/images/…)` 引用（srcset 高分辨率，不识图） |
 | 小宇宙 (Xiaoyuzhou) | Yes — `fetchers/xiaoyuzhou/` | SSR 页面 `__NEXT_DATA__` 解析 → CDN m4a（media.xyzcdn.net）→ ffmpeg audio.mp3；不需要浏览器/cookie |
 
 ## Repo layout
