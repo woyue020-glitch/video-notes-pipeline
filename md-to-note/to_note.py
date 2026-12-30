@@ -363,7 +363,9 @@ def inject_speakers_fm(result, mode, speakers):
 
 
 def normalize_speaker_tags(text):
-    """Fix malformed {s:Name：} / {s:Name:} -> {s:Name}."""
+    """Fix malformed { s: Name } / {s:Name：} / {s:Name:} -> {s:Name}."""
+    text = re.sub(r"\{\s*s\s*:\s*([^{}\n]+?)\s*\}",
+                  lambda m: "{s:" + re.sub(r"[:：]\s*$", "", m.group(1)).strip() + "}", text)
     return re.sub(r"\{s:([^{}\n:：]+)[:：]\}", r"{s:\1}", text)
 
 
