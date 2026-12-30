@@ -110,7 +110,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       // Keep a much larger resource-timing buffer so the media URLs the
       // player fetches are not evicted before the poll reads them.
       try {
-        await Runtime.evaluate({ expression: 'try { performance.setResourceTimingBufferSize(2000); "buffer-ok"; } catch (e) { "buffer-fail:" + e.message; }', returnByValue: true });
+        await withTimeout(Runtime.evaluate({ expression: 'try { performance.setResourceTimingBufferSize(2000); "buffer-ok"; } catch (e) { "buffer-fail:" + e.message; }', returnByValue: true }), 10000, 'buffer');
       } catch (e) { console.log(JSON.stringify({ bufferError: String(e.message).slice(0, 120) })); }
 
       // screenshot for a login / verification wall check
@@ -141,6 +141,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       // carries a blob: URL (MSE streaming), which ffmpeg cannot use.
       let playUrl = '';
       let title = '';
+      let stuck = 0;  // 页面偶发「加载完但 JS 卡死」→ evaluate 全部超时；连续超时就重新导航
       for (let i = 0; i < 90; i++) {
         if (i % 10 === 0) {
           console.log(JSON.stringify({ iter: i }));
@@ -158,7 +159,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
             await sleep(4000);
             continue;
           }
-        } catch (e) { console.log(JSON.stringify({ hrefError: String(e.message).slice(0, 120) })); }
+        } catch (e) { stuck += 1; console.log(JSON.stringify({ hrefError: String(e.message).slice(0, 120) })); }
         let r;
         try {
           r = await withTimeout(Runtime.evaluate({
@@ -196,18 +197,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
             returnByValue: true,
           }), 10000, 'main');
         } catch (e) {
+          stuck += 1;
           console.log(JSON.stringify({ evalError: String((e && e.message) || e).slice(0, 200), iter: i }));
+          if (stuck >= 3) {
+            console.log(JSON.stringify({ stuck: true, reloading: true, iter: i }));
+            stuck = 0;
+            try {
+              await withTimeout(Page.navigate({ url: attemptUrl }), 20000, 'reload');
+              await Promise.race([Page.loadEventFired(), sleep(15000)]);
+              await sleep(4000);
+              await dismissLogin();
+            } catch (e2) { console.log(JSON.stringify({ reloadError: String(e2.message).slice(0, 120) })); }
+          }
           await sleep(1000);
           continue;
         }
         const raw = r && r.result && r.result.value;
         if (!raw) {
+          stuck += 1;
           if (i % 5 === 4) console.log(JSON.stringify({ noRaw: true, iter: i, exc: r && r.exceptionDetails ? (r.exceptionDetails.text + ' | ' + (r.exceptionDetails.exception && r.exceptionDetails.exception.description || '')).slice(0, 300) : null }));
           await sleep(1000);
           continue;
         }
         const v = JSON.parse(raw);
-        if (v.__error) { console.log(JSON.stringify({ pageError: v.__error })); await sleep(1000); continue; }
+        if (v.__error) { stuck += 1; console.log(JSON.stringify({ pageError: v.__error })); await sleep(1000); continue; }
+        stuck = 0;
         title = v.title;
         if (v.resources && v.resources.length) {
           // The player fetches the media as a progressive MP4 on the
