@@ -71,7 +71,12 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - VPS：`jobs.jsonl`、`idle_suspender`、UTC+8 cooldown、`submit.sh` / `status.sh`
 - site：`content.config.ts` 枚举 + `index.astro` platforms 加了 知乎 / 微信公众号 / Threads / 截图整理
 
-## 小红书 Moltskin 试点（2026-12-29 起）
+## 小红书 Moltskin 试点（2026-12-29 起 · 2026-12-30 默认关闭）
+
+> **结果：失败，已回退默认（VNP_XHS_MOLTSKIN 默认 0 / 用系统 chromium）。** 2026-12-30 j23（小红书）用 moltskin 内核跑
+> `xhs_fetch`：页面加载后被 rednote 反复弹回首页（`bouncedTo https://www.rednote.com/`）→ 300s 超时 ×2；
+> 同一链接 / 同一 profile 换回系统 chromium 手动跑，一遍就拿到直链（8.6MB）。需要再试可设 `VNP_XHS_MOLTSKIN=1`。
+
 
 - 背景：默认 chromium headless 的指纹是 `HeadlessChrome/154 · Linux · UTC · 800x600 · en-US`，容易吃红书风控
   （登录弹窗 / `xhs_meta kept landing on login/empty page` / 300s 超时）

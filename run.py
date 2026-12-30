@@ -345,10 +345,11 @@ MOLTSKIN_CHROME = Path("/data/home/moltskin/moltskin-chrome.sh")
 
 
 def _xhs_env():
-    """小红书试点（2026-12-29 起）：用 Moltskin 反检测 Chromium 内核 + 中文时区
-    （默认 chromium headless 是 HeadlessChrome/Linux/UTC/800x600，容易被红书风控）。
-    VNP_XHS_MOLTSKIN=0 可一键回退系统 chromium。"""
-    if os.environ.get("VNP_XHS_MOLTSKIN", "1") == "0" or not MOLTSKIN_CHROME.is_file():
+    """小红书 Moltskin 试点（2026-12-29 试过，2026-12-30 已默认关闭）：
+    用 Moltskin 反检测 Chromium 内核 + 中文时区（默认 chromium headless 是 HeadlessChrome/Linux/UTC/800x600）。
+    实测：moltskin 内核下 xhs_fetch 打开笔记页后被 rednote 反复弹回首页（bouncedTo https://www.rednote.com/），
+    300s 超时；同链接默认 chromium 一遍就拿到直链。故默认用回系统 chromium，VNP_XHS_MOLTSKIN=1 可重新启用。"""
+    if os.environ.get("VNP_XHS_MOLTSKIN", "0") != "1" or not MOLTSKIN_CHROME.is_file():
         return None
     env = dict(os.environ)
     env["CHROME_BIN"] = str(MOLTSKIN_CHROME)
