@@ -289,11 +289,18 @@ def diarize_sections(audio, text, num_speakers):
                 runs[-1][1] += o
             else:
                 runs.append([lab, o])
-        # drop tiny interjections (< 0.8s) when a majority run exists
+        # 声纹噪声会制造很多 1–2 秒的小碎片（A/B 乱跳）→ 丢掉 <1.5s 的碎片并合并相邻同人
         if len(runs) > 1:
-            kept = [r for r in runs if r[1] >= 0.8]
-            if kept:
-                runs = kept
+            kept = [r for r in runs if r[1] >= 1.5]
+            if not kept:
+                kept = [r for r in runs if r[1] >= 0.8] or runs
+            merged = []
+            for lab, sec in kept:
+                if merged and merged[-1][0] == lab:
+                    merged[-1][1] += sec
+                else:
+                    merged.append([lab, sec])
+            runs = merged
         if not runs:
             continue
         sv = max(runs, key=lambda r: r[1])
@@ -368,6 +375,31 @@ def fix_dialogue_blank_lines(text):
             out.append("")
         out.append(line)
     return "\n".join(out)
+
+
+def merge_duplicate_dialogue_turns(text):
+    """Drop a turn line that repeats the previous turn's exact text under another speaker
+    (the model padding turns to satisfy a noisy diarization seq), and collapse 3+ blank lines."""
+    out = []
+    prev_body = None
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"^\{s:([^}]*)\}[:：]?\s*(.*)$", s)
+        if m:
+            body = m.group(2).strip()
+            if prev_body is not None and body and body == prev_body:
+                while out and out[-1].strip() == "":
+                    out.pop()
+                continue
+            prev_body = body
+            out.append(line)
+        else:
+            if s:
+                prev_body = None
+            if s.startswith("## ") and out and out[-1].strip() != "":
+                out.append("")
+            out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
 
 
 def apply_corrections(text):
@@ -593,6 +625,7 @@ def main():
     result = normalize_speaker_tags(result)
     result = annotate_rules(result)
     result = fix_dialogue_blank_lines(result)
+    result = merge_duplicate_dialogue_turns(result)
     if not args.no_summary:
         summ = make_summary(_strip_frontmatter(result), cfg)
         if summ:
