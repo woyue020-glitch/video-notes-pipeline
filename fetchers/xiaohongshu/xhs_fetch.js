@@ -51,12 +51,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // still hits 300031/300011, so a token is required for the direct URL.
   const tokenMatch = decodedUrl.match(/[?&]xsec_token=([^&]+)/);
   const xsecToken = tokenMatch ? tokenMatch[1] : '';
-  const isDirect = /xiaohongshu\.com\/discovery\/item\//.test(noteUrl);
+  // xsec_source 必须跟 token 原样配对（app_share 的 token 配 app_share，pc_share 的配 pc_share；
+  // 改错/删掉 xsec_source 会被带到 /404/sec_… 或空白页 —— 见 2026-12 的社区实测）
+  const srcMatch = decodedUrl.match(/[?&]xsec_source=([^&]+)/);
+  const xsecSource = srcMatch ? decodeURIComponent(srcMatch[1]) : 'app_share';
+  const isDirect = /(?:xiaohongshu|rednote)\.com\/discovery\/item\//.test(noteUrl);
   let urlsToTry = [noteUrl];
-  if (noteId && xsecToken && !isDirect) {
-    const directUrl = `https://www.xiaohongshu.com/discovery/item/${noteId}?xsec_token=${encodeURIComponent(xsecToken)}&xsec_source=app_share`;
-    urlsToTry = [directUrl, noteUrl];
-    console.log(JSON.stringify({ directFirst: true, directUrl: directUrl.slice(0, 120) + '...' }));
+  if (noteId && xsecToken) {
+    const directUrl = `https://www.xiaohongshu.com/discovery/item/${noteId}?xsec_token=${encodeURIComponent(xsecToken)}&xsec_source=${encodeURIComponent(xsecSource)}`;
+    urlsToTry = [directUrl, noteUrl];  // 2026-12-31: 一律先试干净的直链（带原 xsec_source）；rednote.com 长分享链接偶发白屏/卡死
+    console.log(JSON.stringify({ directFirst: true, isDirect, xsecSource, directUrl: directUrl.slice(0, 120) + '...' }));
   }
 
   const chromeArgs = [
