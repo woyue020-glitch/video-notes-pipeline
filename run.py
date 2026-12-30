@@ -41,6 +41,7 @@ WEIXIN_RESOLVE = ROOT / "fetchers" / "weixin" / "weixin_resolve.py"
 ZHIHU_DIR = ROOT / "fetchers" / "zhihu"
 WECHAT_MP_FETCH = ROOT / "fetchers" / "wechat_mp" / "wechat_mp_fetch.py"
 THREADS_DIR = ROOT / "fetchers" / "threads"
+XIAOYUZHOU_FETCH = ROOT / "fetchers" / "xiaoyuzhou" / "xiaoyuzhou_fetch.py"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -230,6 +231,8 @@ def detect(url):
         return "zhihu"
     if "threads.com/" in u or "threads.net/" in u:
         return "threads"
+    if "xiaoyuzhoufm.com" in u:
+        return "xiaoyuzhou"
     raise SystemExit(f"unsupported link: {u}")
 
 
@@ -704,6 +707,40 @@ def fetch_gzh(url, work):
     return None, meta
 
 
+def fetch_xiaoyuzhou(url, work):
+    """小宇宙 (xiaoyuzhoufm.com) podcast episode: Next.js SSR __NEXT_DATA__ -> m4a -> audio.mp3."""
+    raw = work / "audio.m4a"
+    out = run([sys.executable, str(XIAOYUZHOU_FETCH), url, "--download", str(raw)], timeout=1800)
+    d = None
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            d = json.loads(line)
+            break
+    if not d:
+        raise SystemExit("xiaoyuzhou fetch returned no json")
+    if not raw.is_file() or raw.stat().st_size < 1000:
+        raise SystemExit("xiaoyuzhou audio download missing/small")
+    audio = work / "audio.mp3"
+    to_mp3(raw, audio)
+    date = datetime.date.today().isoformat()
+    try:
+        pd = (d.get("pubDate") or "").replace("Z", "+00:00")
+        if pd:
+            date = datetime.datetime.fromisoformat(pd).astimezone(
+                datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
+    except (ValueError, TypeError, OSError):
+        pass
+    meta = {
+        "id": d.get("eid") or "",
+        "title": (d.get("title") or "").strip() or "小宇宙播客",
+        "author": (d.get("podcast") or d.get("author") or "").strip(),
+        "source": d.get("url") or url,
+        "date": date,
+    }
+    return audio, meta
+
+
 def fetch_threads(url, work):
     """Threads post (logged-out headless Chromium): text + top-liked replies."""
     out = run(["node", "threads_fetch.js", url], cwd=THREADS_DIR, timeout=240)
@@ -1003,6 +1040,8 @@ def main():
             media, meta = fetch_gzh(url, work)
         elif platform == "threads":
             media, meta = fetch_threads(url, work)
+        elif platform == "xiaoyuzhou":
+            media, meta = fetch_xiaoyuzhou(url, work)
         else:
             raise SystemExit(f"unsupported platform: {platform}")
     try:
