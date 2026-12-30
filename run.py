@@ -42,6 +42,7 @@ ZHIHU_DIR = ROOT / "fetchers" / "zhihu"
 WECHAT_MP_FETCH = ROOT / "fetchers" / "wechat_mp" / "wechat_mp_fetch.py"
 THREADS_DIR = ROOT / "fetchers" / "threads"
 XIAOYUZHOU_FETCH = ROOT / "fetchers" / "xiaoyuzhou" / "xiaoyuzhou_fetch.py"
+XHS_HTTP = XHS_DIR / "xhs_http.py"
 MP3_TO_MD = ROOT / "mp3-to-md"
 MD_TO_NOTE = ROOT / "md-to-note"
 WHISPER_PY = Path("/data/home/whisper-venv/bin/python")
@@ -357,7 +358,63 @@ def _xhs_env():
     return env
 
 
+def _xhs_http_fetch(url):
+    """纯 HTTP 快路径（移动 UA + __INITIAL_STATE__）：视频笔记直接拿 masterUrl 下载。
+    成功返回 (audio.mp3, meta)；不是视频 / 解析不到 / 任何失败 → None（回退浏览器路径）。"""
+    d = None
+    for attempt in (1, 2, 3):   # 网络偶发（SSL handshake timed out）→ 重试
+        try:
+            out = run([sys.executable, str(XHS_HTTP), url], timeout=120)
+        except SystemExit:
+            time.sleep(2)
+            continue
+        for line in reversed(out.splitlines()):
+            line = line.strip()
+            if line.startswith("{"):
+                d = json.loads(line)
+                break
+        if d:
+            break
+        time.sleep(2)
+    if not d or not d.get("video_url"):
+        if d and d.get("type") and d.get("type") != "video":
+            print(f"xhs_http: note type={d.get('type')} (not video) — fallback to browser path", flush=True)
+        return None
+    nid = d.get("noteId") or ""
+    if not nid:
+        return None
+    work = JOBS / "xiaohongshu" / nid
+    work.mkdir(parents=True, exist_ok=True)
+    mp3 = work / "audio.mp3"
+    if not (mp3.is_file() and mp3.stat().st_size > 0):
+        mp4 = work / "video.mp4"
+        for attempt in (1, 2):
+            try:
+                run([sys.executable, str(XHS_HTTP), url, "--download", str(mp4)], timeout=1800)
+                break
+            except SystemExit:
+                time.sleep(3)
+        if not mp4.is_file() or mp4.stat().st_size < 1000:
+            return None
+        to_mp3(mp4, mp3)
+    title = (d.get("title") or "").strip() or (d.get("desc") or "").strip()
+    date = datetime.date.today().isoformat()
+    try:
+        if d.get("timeMs"):
+            date = datetime.datetime.fromtimestamp(int(d["timeMs"]) / 1000,
+                                                   datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
+    except (TypeError, ValueError, OSError):
+        pass
+    meta = {"id": nid, "title": title or nid, "author": (d.get("nickname") or "").strip(),
+            "source": d.get("href") or url, "date": date}
+    print(f"xhs_http: {d.get('type')} note ok — {meta['title'][:40]}", flush=True)
+    return mp3, meta
+
+
 def fetch_xhs(url, work_arg):
+    http_res = _xhs_http_fetch(url)
+    if http_res:
+        return http_res
     env = _xhs_env()
     meta = {}
     try:
