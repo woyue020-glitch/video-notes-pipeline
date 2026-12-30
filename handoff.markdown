@@ -101,6 +101,18 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - 改不了的：底层仍是 Linux 沙盒、出口是 RackNerd LA 的机房 IP（红书 `300012 IP at risk` 的主因之一）
 - wrapper：`/data/home/moltskin/moltskin-chrome.sh`（一个可复用的 `CHROME_BIN`；`TZ=Asia/Shanghai`、Windows-Chrome159 指纹 + `--enable-unsafe-swiftshader`）
 
+## 2026-12-30 修复：对话笔记说话人重复
+
+- 现象：《北大硕士裸辞…》里同一句被写成 `{s:说话人B}：…` 和 `{s:说话人A}：…` 两遍，还夹了很多空行
+- 原因：声纹 diarization 噪声大（小节 seq 出现 `B1.1 A1.1 B2.9 A1.8 B1.3 A11.5 B2.3` 这种 1–2 秒碎片），
+  而 prompt 要求「轮次顺序和人数必须跟 seq 一致」→ LLM 复制原文凑轮次
+- 修复（pipeline `88569f7`）：
+  - `to_note.py` `diarize_sections`：丢弃 <1.5s 的碎片跑（只剩碎片时退到 <0.8s），并合并相邻同说话人
+  - `to_note.py` 新增 `merge_duplicate_dialogue_turns()`：相邻的重复轮次（同一句文本换个说话人）删掉；压 3+ 空行；`##` 前补空行
+  - `prompts/note.md`：同一句原文只能写给一个说话人；seq 的短碎片可并入主要说话人（少分一轮没关系）
+- 已重新生成《北大硕士裸辞…》→ 标题变成《我，北大硕士，裸辞大厂后才发现生活另有出路｜好奇韩大爷》（67 turns、无重复），
+  站内替换旧文件（site `d0b021f`）；顺手对《不过尔尔，无心自困》做了同样的去重
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
