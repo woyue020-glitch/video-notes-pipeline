@@ -76,6 +76,10 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 > **结果：失败，已回退默认（VNP_XHS_MOLTSKIN 默认 0 / 用系统 chromium）。** 2026-12-30 j23（小红书）用 moltskin 内核跑
 > `xhs_fetch`：页面加载后被 rednote 反复弹回首页（`bouncedTo https://www.rednote.com/`）→ 300s 超时 ×2；
 > 同一链接 / 同一 profile 换回系统 chromium 手动跑，一遍就拿到直链（8.6MB）。需要再试可设 `VNP_XHS_MOLTSKIN=1`。
+>
+> 更深一层（2026-12-30 发现）：rednote 笔记页**加载完成后偶发渲染进程卡死**（`Runtime.evaluate` 全部 10s 超时、
+> 截图 `Internal error`）——默认 chromium 也会。`xhs_fetch.js` 已加兜底（pipeline `0c29923`）：evaluate 都有 10s 超时；
+> 轮询连续 3 次 evaluate 超时 → `Page.navigate` 重新加载该页再继续。（j25 复用 audio.mp3 已发《高颜值女生身边的同性恋朋友》。）
 
 
 - 背景：默认 chromium headless 的指纹是 `HeadlessChrome/154 · Linux · UTC · 800x600 · en-US`，容易吃红书风控
