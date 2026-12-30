@@ -388,13 +388,19 @@ def _xhs_http_fetch(url):
     mp3 = work / "audio.mp3"
     if not (mp3.is_file() and mp3.stat().st_size > 0):
         mp4 = work / "video.mp4"
-        for attempt in (1, 2):
+        ok = False
+        for attempt in (1, 2, 3):   # 直接下 masterUrl（公开 CDN），不再回源解析（xhslink 的 TLS 偶发超时）
             try:
-                run([sys.executable, str(XHS_HTTP), url, "--download", str(mp4)], timeout=1800)
-                break
-            except SystemExit:
+                req = urllib.request.Request(d["video_url"], headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=120) as r, open(mp4, "wb") as f:
+                    shutil.copyfileobj(r, f, 1 << 16)
+                if mp4.is_file() and mp4.stat().st_size > 1000:
+                    ok = True
+                    break
+            except Exception as e:  # noqa: BLE001
+                print(f"xhs_http: video download failed ({str(e)[:80]}), retry {attempt}/3", flush=True)
                 time.sleep(3)
-        if not mp4.is_file() or mp4.stat().st_size < 1000:
+        if not ok:
             return None
         to_mp3(mp4, mp3)
     title = (d.get("title") or "").strip() or (d.get("desc") or "").strip()
