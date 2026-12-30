@@ -137,6 +137,18 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - 不做识图/OCR（用户要求“直接存图”）；示例：《Marketing与GTM快速入门框架》带 6 张原帖图
 - 注意：Threads 的 `Runtime.evaluate` 偶发卡死（同 rednote），threads_fetch 有 15s race + 重试；probe 里也遇到两次
 
+## 2026-12-31 小红书纯 HTTP 快路径（xhs_http.py）
+
+- 起因：小红书笔记页被登录墙/白屏挡住时，浏览器轮询 `performance` 拿不到视频直链（超时 300s×2）
+- 解法（websearch 得来）：页面 HTML 的 `window.__INITIAL_STATE__.noteData.data.noteData` 里就有
+  `video.media.stream.h264[0].masterUrl`（公开 CDN 直链，无需 cookie/Referer）、`originVideoKey`、`imageList`；
+  **必须用移动 UA（iPhone Safari）**，桌面 UA 会落到登录页
+- `fetchers/xiaohongshu/xhs_http.py`：移动 UA 抓页面 → 解析 state → 输出 JSON / `--download out.mp4`；
+  `run.py` 的 `fetch_xhs()` **先试它**（带重试，SSL handshake 偶发超时），成功就跳过浏览器；失败/非视频才回退浏览器路径
+- 另修：`xhs_fetch.js` 重建直链时保留原 `xsec_source`（之前写死 app_share，pc_share 的 token 对不上），且一律先试干净直链
+- 另：`xhs_fetch.js` evaluate 也直接读 `__INITIAL_STATE__` 的 `masterUrl`/`originVideoKey`
+- 验证：`https://xhslink.com/o/35vdGJYDApJ`（《【大跌】黄金的正确处理方式》，type=video，8:39，65MB）走通
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error

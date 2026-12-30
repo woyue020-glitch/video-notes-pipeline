@@ -18,7 +18,7 @@ developer view: repo layout, setup, and how the pieces fit together.
 | --- | --- | --- |
 | B站 (Bilibili) | Yes — `fetchers/bilibili/` | Web service: paste a link, get an MP3 |
 | 抖音 (Douyin) | Yes — `fetchers/douyin/` | Detail API direct (`Origin: open.douyin.com`, 免签名) → fallback headless Chromium → MP4 (optional MP3) |
-| 小红书 (Xiaohongshu) | Yes — `fetchers/xiaohongshu/` | CDP (real Chromium) → video stream → MP3 |
+| 小红书 (Xiaohongshu) | Yes — `fetchers/xiaohongshu/` | 先纯 HTTP 快路径 `xhs_http.py`（移动 UA → `__INITIAL_STATE__` → `video.media.stream.h264[0].masterUrl` → MP4 → MP3，不用浏览器）；失败才回退 CDP 浏览器（`xhs_meta.js` + `xhs_fetch.js`） |
 | YouTube | Wrapper — `fetchers/youtube/` | yt-dlp SABR fork + PO-token provider |
 | 红果 (Hongguo) | Yes — `fetchers/hongguo/` | SDK playback chain (pure-JS v5) → decrypt → MP3 |
 | kanpp.tv | Yes — `fetchers/kanpp/` | Site API → m3u8 → ffmpeg HLS → MP4 |
@@ -198,14 +198,14 @@ reuses an existing `audio.mp3` — if it is there, the download is skipped.
 
 May fail on:
 
-- Xiaohongshu: the page can hit a verification wall ("一直没拿到视频直链");
-  retry, or reuse an already-downloaded `audio.mp3` — the remaining steps only
-  need the audio. When `xhs_meta.js` keeps landing on the login/empty page
-  (3 tries) the run stops with 「xhs_meta kept landing on the login/empty page
-  (3 tries) — retry later」; retry later (it is an IP risk-control wall). On a
-  failed download the verification-wall screenshot is kept in the note's work
-  dir as `<work>/xhs-page.png` (see it before retrying). `xhs_fetch.js` is
-  retried once automatically before the run gives up.
+- Xiaohongshu: `fetch_xhs()` first tries the pure-HTTP fast path (`xhs_http.py`: mobile UA → page
+  `__INITIAL_STATE__` → `video.media.stream.h264[0].masterUrl` → MP4; no browser) with retries; only if
+  that fails or the note is not a video does it fall back to the CDP browser path. The browser path
+  can hit a verification wall ("一直没拿到视频直链"); retry, or reuse an already-downloaded `audio.mp3`.
+  When `xhs_meta.js` keeps landing on the login/empty page (3 tries) the run stops with
+  「xhs_meta kept landing on the login/empty page (3 tries) — retry later」. On a failed download the
+  screenshot is kept in the note's work dir as `<work>/xhs-page.png`. `xhs_fetch.js` is retried once.
+  `xsec_token` and `xsec_source` must be kept paired as given (pc_share token + pc_share).
 - Douyin: tries the detail API directly first (`Origin: https://open.douyin.com`, no signature);
   falls back to headless Chromium + the logged-in profile in the sandbox. `filter_detail`
   (status_self_see / core_dep) means the video is not visible to the anonymous API.
