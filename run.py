@@ -773,7 +773,77 @@ def fetch_threads(url, work):
     if replies:
         (out_dir / "comments.json").write_text(
             json.dumps({"text": text, "author": handle, "replies": replies[:20]}, ensure_ascii=False), encoding="utf-8")
+    _threads_save_images(d, code, work, out_dir)
     return None, meta
+
+
+def _threads_save_images(d, code, work, out_dir):
+    """Download the post's images (root post + author's own replies) -> work/images/threads-<code>-N.<ext>,
+    and write out/images.json for the note. No vision/OCR — images are only stored and embedded."""
+    import urllib.request
+
+    urls = []
+    for u in (d.get("images") or []):
+        urls.append((u, "原帖图片"))
+    for r in (d.get("replies") or []):
+        if r.get("is_author"):
+            for u in (r.get("images") or []):
+                urls.append((u, "作者补充图片"))
+    seen, items = set(), []
+    img_dir = work / "images"
+    for u, kind in urls:
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        idx = len(items) + 1
+        ext = ".webp" if ".webp" in u else (".png" if ".png" in u else ".jpg")
+        name = f"threads-{code}-{idx}{ext}"
+        dst = img_dir / name
+        try:
+            img_dir.mkdir(parents=True, exist_ok=True)
+            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.threads.com/"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+            if len(data) < 500:
+                continue
+            dst.write_bytes(data)
+        except Exception as e:  # noqa: BLE001
+            print(f"threads image download failed ({str(e)[:80]}): {u[:80]}", flush=True)
+            continue
+        items.append({"file": name, "alt": f"{kind} {idx}", "src": u})
+    if items:
+        (out_dir / "images.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+        print(f"threads images: {len(items)} saved", flush=True)
+
+
+def threads_images_attach(note, work):
+    """Embed saved Threads images into the note body (before ## 高赞评论对比) and return the files to publish."""
+    lj = work / "out" / "images.json"
+    if not lj.is_file():
+        return []
+    try:
+        imgs = json.loads(lj.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    files, blocks = [], []
+    for it in imgs:
+        f = work / "images" / it.get("file", "")
+        if not f.is_file():
+            continue
+        files.append(f)
+        blocks.append(f"![{it.get('alt') or '原帖图片'}](/images/{f.name})")
+    if not blocks:
+        return []
+    text = note.read_text(encoding="utf-8")
+    block = "\n\n".join(blocks) + "\n"
+    marker = "\n## 高赞评论对比"
+    if marker in text:
+        text = text.replace(marker, "\n" + block + marker, 1)
+    else:
+        text = text.rstrip() + "\n\n" + block
+    note.write_text(text, encoding="utf-8")
+    print(f"threads images attached: {len(files)}", flush=True)
+    return files
 
 
 def fetch_youtube(url, work):
@@ -948,7 +1018,9 @@ def publish(note_md, title):
     dst = target_dir / note_md.name
     shutil.copy(note_md, dst)
     run(["git", "add", "src/content/notes"], cwd=SITE_REPO, timeout=120)
-    st = subprocess.run(["git", "status", "--porcelain", "--", "src/content/notes"], cwd=SITE_REPO,
+    if (SITE_REPO / "public" / "images").is_dir():
+        run(["git", "add", "public/images"], cwd=SITE_REPO, timeout=120)
+    st = subprocess.run(["git", "status", "--porcelain", "--", "src/content/notes", "public/images"], cwd=SITE_REPO,
                         capture_output=True, text=True)
     if st.stdout.strip():
         msg = f"note: {title}\n\nCo-Authored-By: Claude Haiku 4.5 (1M context) <noreply@anthropic.com>"
@@ -1076,6 +1148,12 @@ def main():
     note = make_note(cleaned, meta, platform, work, audio=media,
                      template=("note_text" if media is None else None),
                      comments=(cmt if platform == "threads" and cmt.is_file() else None))
+    thread_imgs = []
+    if platform == "threads":
+        try:
+            thread_imgs = threads_images_attach(note, work)
+        except Exception as e:  # noqa: BLE001
+            print("threads images attach failed:", str(e)[:120], flush=True)
     print("note:", note)
 
     if args.no_publish:
@@ -1087,6 +1165,11 @@ def main():
             pass
         return 0
 
+    if thread_imgs:
+        img_dst = SITE_REPO / "public" / "images"
+        img_dst.mkdir(parents=True, exist_ok=True)
+        for f in thread_imgs:
+            shutil.copy(f, img_dst / f.name)
     log("5/5 publish -> shipin-biji")
     dst = publish(note, meta["title"])
     (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")

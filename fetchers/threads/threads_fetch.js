@@ -85,7 +85,16 @@ function parseCard(txt) {
           }
           if (!txt) continue;
           seen.add(m[2]);
-          posts.push({ code: m[2], handle: m[1], txt });
+          // 优先用 srcset 的第一项（dst-jpg_e35 无尺寸上限、约 10 倍大小）；i.src 是 s320x320 缩略图
+          const bestSrc = (i) => {
+            const ss = String(i.srcset || '').split(',')[0].trim().split(/\\s+/)[0];
+            return ss || i.currentSrc || i.src || '';
+          };
+          const imgs = [...new Set([...e.querySelectorAll('img')]
+            .map(i => ({ src: bestSrc(i), w: i.naturalWidth || i.width || 0, h: i.naturalHeight || i.height || 0, alt: i.alt || '' }))
+            .filter(i => i.src && Math.max(i.w, i.h) >= 120 && !/profile picture|profile photo/i.test(i.alt || ''))
+            .map(i => i.src))].slice(0, 20);
+          posts.push({ code: m[2], handle: m[1], txt, imgs });
         }
         return JSON.stringify({ posts, title: document.title, href: location.href });
       })()`;
@@ -98,7 +107,7 @@ function parseCard(txt) {
         if (v) {
           const d = JSON.parse(v);
           if (d.posts && d.posts.length) {
-            data = d.posts.map(p => ({ code: p.code, handle: p.handle, card: parseCard(p.txt) }));
+            data = d.posts.map(p => ({ code: p.code, handle: p.handle, card: parseCard(p.txt), imgs: p.imgs || [] }));
             data.title = d.title;
             // share links (threads.com/share/<id>) redirect via JS to /@user/post/<code> —
             // take the post code from the landed URL when the input had none
@@ -114,7 +123,7 @@ function parseCard(txt) {
     if (!root || !root.card) throw new Error('root post card not parsed: ' + url);
     const seenReply = new Set();
     const replies = data.filter(p => p !== root && p.card && p.card.text)
-      .map(p => ({ author: p.card.author || p.handle, likes: p.card.likes, text: p.card.text, is_author: !!p.card.isAuthor }))
+      .map(p => ({ author: p.card.author || p.handle, likes: p.card.likes, text: p.card.text, is_author: !!p.card.isAuthor, images: p.imgs || [] }))
       .sort((a, b) => b.likes - a.likes)
       .filter(r => {                      // 同一评论可能以多张卡片出现：按作者+正文去重
         const k = r.author + '\u0000' + r.text.replace(/\s+/g, '');
@@ -124,7 +133,7 @@ function parseCard(txt) {
       });
     console.log(JSON.stringify({
       code: root.code, handle: root.handle, text: root.card.text, age: root.card.age,
-      likes: root.card.likes, replies,
+      likes: root.card.likes, images: root.imgs || [], replies,
     }));
   } catch (e) {
     console.error('threads_fetch: ' + (e && e.message));
