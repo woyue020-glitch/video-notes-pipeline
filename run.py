@@ -17,6 +17,7 @@ Result: notes/<platform>/<title>.md in the working dir, copied into
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -1104,14 +1105,52 @@ def publish(note_md, title):
     return dst
 
 
+def run_text_mode(args):
+    """纯文本直通模式（页面「粘贴文本」入口）：跳过下载/转写/清洗，直接 to_note（note_text 模板：小标题 + 摘要 + 导图）→ 发布。
+    去重：按正文（去空白）sha1 的前 12 位作为工作目录名；已发布（PUBLISHED + notes/*.md 存在）就跳过。"""
+    text = Path(args.text_file).read_text(encoding="utf-8").strip()
+    if not text:
+        raise SystemExit("empty text file: " + str(args.text_file))
+    h = hashlib.sha1(re.sub(r"\s+", "", text).encode("utf-8")).hexdigest()[:12]
+    work = JOBS / "text" / h
+    work.mkdir(parents=True, exist_ok=True)
+    prev = sorted((work / "notes").rglob("*.md")) if (work / "notes").is_dir() else []
+    if not args.force and (work / "PUBLISHED").is_file() and prev:
+        print(f"already published: {prev[-1]}")
+        print(f"published: {prev[-1]}")
+        return 0
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cleaned = out_dir / "transcript_cleaned.md"
+    cleaned.write_text(text + "\n", encoding="utf-8")
+    meta = {"title": "", "author": "", "source": "服务器文件", "date": datetime.date.today().isoformat()}
+    log("4/5 to_note (API)")
+    note = make_note(cleaned, meta, "mixed", work, template="note_text")
+    print("note:", note)
+    if args.no_publish:
+        log("5/5 publish skipped (--no-publish)")
+        print("done:", note)
+        return 0
+    log("5/5 publish -> shipin-biji")
+    dst = publish(note, meta["title"])
+    (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
+    print("published:", dst)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="link -> download -> transcribe -> clean -> note -> publish")
-    ap.add_argument("url")
+    ap.add_argument("url", nargs="?")
+    ap.add_argument("--text-file", default=None, help="纯文本直通模式：读这个文件里的文本，跳过下载/转写/清洗，直接 to_note + 发布")
     ap.add_argument("--no-publish", action="store_true", help="do not push to the site repo")
     ap.add_argument("--work-dir", default=None)
     ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
     ap.add_argument("--force", action="store_true", help="ignore dedupe: re-run even if this url/id was already published")
     args = ap.parse_args()
+    if args.text_file:
+        return run_text_mode(args)
+    if not args.url:
+        raise SystemExit("usage: run.py <url> | run.py --text-file FILE")
 
     try:
         clean_orphan_chromes()
