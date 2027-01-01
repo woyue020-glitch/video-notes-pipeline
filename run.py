@@ -1125,7 +1125,13 @@ def run_text_mode(args):
     out_dir.mkdir(parents=True, exist_ok=True)
     cleaned = out_dir / "transcript_cleaned.md"
     cleaned.write_text(text + "\n", encoding="utf-8")
-    meta = {"title": "", "author": "", "source": "服务器文件", "date": datetime.date.today().isoformat()}
+    meta = {
+        "title": args.text_title,
+        "author": args.text_author,
+        "source": args.text_source or "服务器文件",
+        "date": datetime.date.today().isoformat(),
+        "duration": args.text_duration,
+    }
     log("4/5 to_note (API)")
     note = make_note(cleaned, meta, "mixed", work, template="note_text")
     print("note:", note)
@@ -1147,6 +1153,10 @@ def main():
     ap = argparse.ArgumentParser(description="link -> download -> transcribe -> clean -> note -> publish")
     ap.add_argument("url", nargs="?")
     ap.add_argument("--text-file", default=None, help="纯文本直通模式：读这个文件里的文本，跳过下载/转写/清洗，直接 to_note + 发布")
+    ap.add_argument("--text-author", default="", help="文本模式：作者（默认空 → 显示 未知作者）")
+    ap.add_argument("--text-title", default="", help="文本模式：标题（默认空 → to_note 自拟）")
+    ap.add_argument("--text-source", default="", help="文本模式：来源（默认 服务器文件）")
+    ap.add_argument("--text-duration", default="", help="文本模式：时长（如 00:25:58）")
     ap.add_argument("--no-publish", action="store_true", help="do not push to the site repo")
     ap.add_argument("--work-dir", default=None)
     ap.add_argument("--ep", type=int, default=1, help="episode number (kanpp / hongguo, default 1)")
