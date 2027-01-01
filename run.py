@@ -1146,10 +1146,21 @@ def run_text_mode(args):
     meta = {
         "title": args.text_title,
         "author": args.text_author,
-        "source": args.text_source or "服务器文件",
+        "source": args.text_source,
         "date": datetime.date.today().isoformat(),
         "duration": args.text_duration,
     }
+    # 批量导入：VPS 队列只传文本，元数据预先放在工作目录的 meta.json 里（CLI 参数优先）
+    side = work / "meta.json"
+    if side.is_file():
+        try:
+            extra = json.loads(side.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            extra = {}
+        for k in ("title", "author", "source", "duration"):
+            if not meta[k] and str(extra.get(k) or "").strip():
+                meta[k] = str(extra[k]).strip()
+    meta["source"] = meta["source"] or "服务器文件"
     log("4/5 to_note (API)")
     note = make_note(cleaned, meta, "mixed", work, template="note_text")
     if args.text_title:
