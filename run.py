@@ -379,7 +379,7 @@ def _xhs_http_fetch(url):
         time.sleep(2)
     if not d or not d.get("video_url"):
         if d and d.get("type") and d.get("type") != "video":
-            print(f"xhs_http: note type={d.get('type')} (not video) — fallback to browser path", flush=True)
+            raise SystemExit(f"xhs_http: 小红书{('图文' if d.get('type') == 'normal' else d.get('type'))}笔记暂不支持（只做视频）：{url}")
         return None
     nid = d.get("noteId") or ""
     if not nid:
@@ -1071,7 +1071,7 @@ def find_existing_note(platform, url=None, meta=None):
     return None
 
 
-def publish(note_md, title):
+def publish(note_md, title, images=()):
     target_dir = SITE_REPO / "src" / "content" / "notes"
     if not target_dir.is_dir():
         raise SystemExit(f"site repo not found: {SITE_REPO}")
@@ -1081,10 +1081,9 @@ def publish(note_md, title):
     # title can be a whole paragraph and exceed the 255-byte filename limit.
     dst = target_dir / note_md.name
     shutil.copy(note_md, dst)
-    run(["git", "add", "src/content/notes"], cwd=SITE_REPO, timeout=120)
-    if (SITE_REPO / "public" / "images").is_dir():
-        run(["git", "add", "public/images"], cwd=SITE_REPO, timeout=120)
-    st = subprocess.run(["git", "status", "--porcelain", "--", "src/content/notes", "public/images"], cwd=SITE_REPO,
+    add_paths = ["src/content/notes"] + [f"public/images/{Path(p).name}" for p in images]
+    run(["git", "add", *add_paths], cwd=SITE_REPO, timeout=120)
+    st = subprocess.run(["git", "status", "--porcelain", "--", *add_paths], cwd=SITE_REPO,
                         capture_output=True, text=True)
     if st.stdout.strip():
         msg = f"note: {title}\n\nCo-Authored-By: Claude Haiku 4.5 (1M context) <noreply@anthropic.com>"
@@ -1094,6 +1093,7 @@ def publish(note_md, title):
     ahead = subprocess.run(["git", "rev-list", "--count", "origin/main..HEAD"], cwd=SITE_REPO,
                            capture_output=True, text=True).stdout.strip()
     if not ahead or ahead == "0":
+        _print_note_title(note_md)
         return dst  # nothing new to push
     r = subprocess.run(["git", "push", "origin", "main"], cwd=SITE_REPO, capture_output=True, text=True)
     if r.returncode != 0:
@@ -1102,7 +1102,19 @@ def publish(note_md, title):
         r = subprocess.run(["git", "push", "origin", "main"], cwd=SITE_REPO, capture_output=True, text=True)
         if r.returncode != 0:
             raise SystemExit("git push failed: " + (r.stderr or "")[-500:])
+    _print_note_title(note_md)
     return dst
+
+
+def _print_note_title(note_md):
+    """Emit `note-title: <frontmatter title>` so the VPS page can show the real title (not the
+    safe_name-mangled filename) as the 已发布 link text."""
+    try:
+        t = _note_title(Path(note_md).read_text(encoding="utf-8")[:2000])
+    except OSError:
+        t = ""
+    if t:
+        print("note-title: " + t, flush=True)
 
 
 def run_text_mode(args):
@@ -1132,7 +1144,14 @@ def run_text_mode(args):
         print("done:", note)
         return 0
     log("5/5 publish -> shipin-biji")
-    dst = publish(note, meta["title"])
+    note_title = _note_title(note.read_text(encoding="utf-8")[:2000]) or note.stem
+    for old in prev:  # --force 重跑时若 to_note 起了新标题，把上次发布的旧笔记文件删掉（避免重复）
+        if old.name != note.name:
+            gone = SITE_REPO / "src" / "content" / "notes" / old.name
+            if gone.is_file():
+                gone.unlink()
+                print("removed old note:", gone.name, flush=True)
+    dst = publish(note, note_title)
     (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     print("published:", dst)
     return 0
@@ -1273,7 +1292,7 @@ def main():
         for f in thread_imgs:
             shutil.copy(f, img_dst / f.name)
     log("5/5 publish -> shipin-biji")
-    dst = publish(note, meta["title"])
+    dst = publish(note, meta["title"], images=thread_imgs)
     (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     print("published:", dst)
     try:
