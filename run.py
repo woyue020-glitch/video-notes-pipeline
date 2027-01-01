@@ -17,7 +17,6 @@ Result: notes/<platform>/<title>.md in the working dir, copied into
 
 import argparse
 import datetime
-import hashlib
 import json
 import os
 import re
@@ -238,6 +237,18 @@ def detect(url):
     raise SystemExit(f"unsupported link: {u}")
 
 
+def _last_json(out):
+    """Last JSON-object line printed by a fetcher script (each prints one JSON line at the end)."""
+    for line in reversed((out or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
 def strip_tags(title):
     return re.sub(r"\s*#[^\s#]+.*$", "", title or "").strip()
 
@@ -366,17 +377,13 @@ def _xhs_http_fetch(url):
     for attempt in (1, 2, 3):   # 网络偶发（SSL handshake timed out）→ 重试
         try:
             out = run([sys.executable, str(XHS_HTTP), url], timeout=120)
+            d = _last_json(out)
         except SystemExit:
-            time.sleep(2)
-            continue
-        for line in reversed(out.splitlines()):
-            line = line.strip()
-            if line.startswith("{"):
-                d = json.loads(line)
-                break
+            d = None
         if d:
             break
-        time.sleep(2)
+        if attempt < 3:
+            time.sleep(2)
     if not d or not d.get("video_url"):
         if d and d.get("type") and d.get("type") != "video":
             raise SystemExit(f"xhs_http: 小红书{('图文' if d.get('type') == 'normal' else d.get('type'))}笔记暂不支持（只做视频）：{url}")
@@ -554,14 +561,12 @@ def fetch_bilibili(url, work):
 
 def _x_read_post(handle, tid):
     out = run([sys.executable, str(X_READ_PY), tid, handle or ""], timeout=180)
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            d = json.loads(line)
-            if d.get("error"):
-                raise SystemExit("x read failed: " + str(d["error"])[:200])
-            return d
-    raise SystemExit("x read returned no json")
+    d = _last_json(out)
+    if not d:
+        raise SystemExit("x read returned no json")
+    if d.get("error"):
+        raise SystemExit("x read failed: " + str(d["error"])[:200])
+    return d
 
 
 def fetch_x(url, work):
@@ -618,12 +623,7 @@ def fetch_weixin(url, work):
     Image/text (图文) posts: use the caption directly (media=None, text-only template).
     """
     out = run([sys.executable, str(WEIXIN_RESOLVE), url], timeout=180)
-    d = None
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            d = json.loads(line)
-            break
+    d = _last_json(out)
     if not d:
         raise SystemExit("weixin resolve returned no json")
     desc = (d.get("description") or "").strip()
@@ -700,12 +700,7 @@ def _html_to_md(html):
 def fetch_zhihu(url, work):
     """Zhihu article / answer / pin / zvideo via headless Chromium (js-initialData)."""
     out = run(["node", "zhihu_fetch.js", url], cwd=ZHIHU_DIR, timeout=180)
-    d = None
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            d = json.loads(line)
-            break
+    d = _last_json(out)
     if not d:
         raise SystemExit("zhihu fetch returned no json")
     title = (d.get("title") or "").strip()
@@ -742,12 +737,7 @@ def fetch_zhihu(url, work):
 def fetch_gzh(url, work):
     """WeChat Official Account (微信公众号) article via SSR page parse (no cookie)."""
     out = run([sys.executable, str(WECHAT_MP_FETCH), url], timeout=120)
-    d = None
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            d = json.loads(line)
-            break
+    d = _last_json(out)
     if not d:
         raise SystemExit("wechat_mp fetch returned no json")
     title = (d.get("title") or "").strip()
@@ -776,12 +766,7 @@ def fetch_xiaoyuzhou(url, work):
     """小宇宙 (xiaoyuzhoufm.com) podcast episode: Next.js SSR __NEXT_DATA__ -> m4a -> audio.mp3."""
     raw = work / "audio.m4a"
     out = run([sys.executable, str(XIAOYUZHOU_FETCH), url, "--download", str(raw)], timeout=1800)
-    d = None
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            d = json.loads(line)
-            break
+    d = _last_json(out)
     if not d:
         raise SystemExit("xiaoyuzhou fetch returned no json")
     if not raw.is_file() or raw.stat().st_size < 1000:
@@ -809,12 +794,7 @@ def fetch_xiaoyuzhou(url, work):
 def fetch_threads(url, work):
     """Threads post (logged-out headless Chromium): text + top-liked replies."""
     out = run(["node", "threads_fetch.js", url], cwd=THREADS_DIR, timeout=240)
-    d = None
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            d = json.loads(line)
-            break
+    d = _last_json(out)
     if not d:
         raise SystemExit("threads fetch returned no json")
     text = (d.get("text") or "").strip()
@@ -844,8 +824,6 @@ def fetch_threads(url, work):
 def _threads_save_images(d, code, work, out_dir):
     """Download the post's images (root post + author's own replies) -> work/images/threads-<code>-N.<ext>,
     and write out/images.json for the note. No vision/OCR — images are only stored and embedded."""
-    import urllib.request
-
     urls = []
     for u in (d.get("images") or []):
         urls.append((u, "原帖图片"))
@@ -1123,8 +1101,7 @@ def run_text_mode(args):
     text = Path(args.text_file).read_text(encoding="utf-8").strip()
     if not text:
         raise SystemExit("empty text file: " + str(args.text_file))
-    h = hashlib.sha1(re.sub(r"\s+", "", text).encode("utf-8")).hexdigest()[:12]
-    work = JOBS / "text" / h
+    work = Path(args.text_file).resolve().parent  # VPS uploads it to pipeline-jobs/text/<hash>/input.txt
     work.mkdir(parents=True, exist_ok=True)
     prev = sorted((work / "notes").rglob("*.md")) if (work / "notes").is_dir() else []
     if not args.force and (work / "PUBLISHED").is_file() and prev:
