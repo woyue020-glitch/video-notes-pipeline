@@ -1091,6 +1091,12 @@ def publish(note_md, title, images=(), remove=()):
     return dst
 
 
+def _report_existing(note_md):
+    print(f"already published: {note_md}")
+    print(f"published: {note_md}")
+    _print_note_title(note_md)
+
+
 def _print_note_title(note_md):
     """Emit `note-title: <frontmatter title>` so the VPS page can show the real title (not the
     safe_name-mangled filename) as the 已发布 link text."""
@@ -1113,9 +1119,7 @@ def run_text_mode(args):
     work.mkdir(parents=True, exist_ok=True)
     prev = sorted((work / "notes").rglob("*.md")) if (work / "notes").is_dir() else []
     if not args.force and (work / "PUBLISHED").is_file() and prev:
-        print(f"already published: {prev[-1]}")
-        print(f"published: {prev[-1]}")
-        _print_note_title(prev[-1])
+        _report_existing(prev[-1])
         return 0
     out_dir = work / "out"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1180,9 +1184,7 @@ def main():
                 pre_meta = {"id": did}
         hit = find_existing_note(platform, url, pre_meta)
         if hit:
-            print(f"already published: {hit}")
-            print(f"published: {hit}")
-            _print_note_title(hit)
+            _report_existing(hit)
             return 0
 
     try:
@@ -1228,9 +1230,7 @@ def main():
     if not args.force:
         hit = find_existing_note(platform, url, meta)
         if hit:
-            print(f"already published: {hit}")
-            print(f"published: {hit}")
-            _print_note_title(hit)
+            _report_existing(hit)
             return 0
     meta["duration"] = probe_duration(media) if media else ""
     print("media:", media)
