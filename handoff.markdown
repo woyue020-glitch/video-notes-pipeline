@@ -164,6 +164,12 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 
 自 2027-01-01 起，本仓库和 shipin-biji 的改动：**新建分支 → 提交 → 开 PR → 合并**（gh pr merge），不要直接 push main。
 
+### 2027-01-01 已发布链接显示文章标题
+
+- VPS `video-notes-web.py`：job 完成（含 already published）时记 `noteTitle` = 笔记文件名去掉 `.md`
+- 页面 `pipeline.astro`：「已发布：<文章标题> ↗」链接文字用 `job.noteTitle`（无则回退「打开文章」）
+- 已按新流程合并：shipin-biji PR #1（分支 `pipeline-note-title-link` → merge `47fc4e1`）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
