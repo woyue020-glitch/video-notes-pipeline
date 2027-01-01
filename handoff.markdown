@@ -216,6 +216,19 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   作者页共用 `groupByAuthor`；`authorSlug` 改单行正则
 - 合并：pipeline PR #6（review）/ #7（simplify）；shipin-biji PR #9（CSS）/ #10（simplify）
 
+## 2027-01-02 批量导入已有转录稿（孙宇晨《财富自由革命之路》145 篇）
+
+- 本地已有 145 篇 ASR 转录 md（frontmatter title/source/duration + `## Raw Transcript` + 行首 `[HH:MM:SS]`），
+  跳过下载/转写/清洗，走「文本直通」（note_text 模板：小标题+摘要+导图）→ 发布；作者 孙宇晨；platform 服务器文件
+- 走 VPS 队列的文本任务（POST /api/run `{"text": …}`）：排在 URL 任务后面按顺序跑（001–007 先直接跑完后，余下 138 篇为 j20–j157）
+- 元数据：队列只传文本 → `run.py` 文本模式读工作目录里的 `meta.json`
+  （`pipeline-jobs/text/<sha1(去空白正文)[:12]>/meta.json` 预放 title/author/source/duration；CLI `--text-author/-title/-source/-duration` 优先）；
+  `--text-title` 给了就强制写回 frontmatter（LLM 会把非空标题擅自改写）
+- 标题去掉「孙宇晨：」前缀、保留集数序号；正文去掉 `## Raw Transcript` 和大段 `[HH:MM:SS]`；集数标题 145 个无重名
+- 工具：本地 `vnp-batch-text.py <目录或文件...> --author 孙宇晨 [--limit N] [--dry-run]`：
+  解析（frontmatter/时间戳/作者前缀）→ 写 meta.json 侧车 → 提交队列；已发布（PUBLISHED）或已入队（同 hash）自动跳过，可重复运行
+- 合并：pipeline PR #9（文本模式元数据参数）/ #10（_force_note_title）/ #11（meta.json 侧车）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
