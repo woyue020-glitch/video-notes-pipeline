@@ -238,7 +238,13 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   按 `_cooldown_secs_left()` 睡到冷却结束再重试（单次最多 300s，总上限 3 小时；`/api/state` 显示「沙盒冷却中，约 N 分钟后自动重试…」）
 - 修复 `vnp-batch-text.py`：/api/state 里只有 `status ∈ queued/running/waking` 才算已入队（error 的会被重新提交）
 - 恢复：j160 跑完后部署新 `video-notes-web.py`（VPS 备份 `.bak-20270102`）重启 → 重新提交 → 138 篇入队（新编号 j1–j138），已发布 7 篇自动跳过
-- 仍未做：队列持久化（重启会清）、启动时扫盘自动重新入队、对账命令
+- 后续（issue #13 建议，已实现，待队列跑空自动部署）：
+  - `pending.json`：未结束 job（queued/running/waking）入队/结束时写盘；启动 `restore_pending()` 重新入队
+  - 启动后台 `restore_from_scan()`：扫沙盒 `pipeline-jobs/text`（有 meta.json + input.txt、无 PUBLISHED）→ 不在队列且非终态 error 的重新入队
+    （恢复的 job 无 `_text` 时直接用盒里已有的 input.txt 跑）
+  - `jobs.jsonl` 记录加 `hash`（终态 error 的 hash 不再被自动重排，防重启重试死循环）
+  - 对账：`python3 /opt/video-notes-web/video-notes-web.py --reconcile`（pending.json / 活跃队列 / 盘上未完成文本目录）
+  - 部署：VPS `/opt/video-notes-web/deploy_after_drain.sh` watcher，每 60s 看 /api/state，0 活跃任务时备份旧文件、换 `video-notes-web.py.new`、restart（日志 `/var/log/vps_deploy_after_drain.log`）
 
 ## 已知问题 / 待办
 
