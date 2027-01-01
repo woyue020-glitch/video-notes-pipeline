@@ -229,6 +229,17 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   解析（frontmatter/时间戳/作者前缀）→ 写 meta.json 侧车 → 提交队列；已发布（PUBLISHED）或已入队（同 hash）自动跳过，可重复运行
 - 合并：pipeline PR #9（文本模式元数据参数）/ #10（_force_note_title）/ #11（meta.json 侧车）
 
+## 2027-01-02 事故：cooldown 清空队列（issue #13）+ 修复
+
+- 经过：138 篇文本任务（j20–j157）入队后，沙盒 22:15 UTC 连续跑满 free 档 max-run 进入 machine_cooldown
+  （cooldownUntil 22:27:19Z）；j18 YouTube 转写失败，worker 随即取下一个 → j19–j159 每 2 秒就 wake 失败一个 →
+  6 分钟内 138 篇全被判 error、队列被清空。**不是**服务重启丢内存队列（服务没重启，pid 481023 一直在）
+- 修复 `video-notes-web.py`：`process()` 里 `ensure_running` 因 `machine_cooldown` 失败时不再直接 error，
+  按 `_cooldown_secs_left()` 睡到冷却结束再重试（单次最多 300s，总上限 3 小时；`/api/state` 显示「沙盒冷却中，约 N 分钟后自动重试…」）
+- 修复 `vnp-batch-text.py`：/api/state 里只有 `status ∈ queued/running/waking` 才算已入队（error 的会被重新提交）
+- 恢复：j160 跑完后部署新 `video-notes-web.py`（VPS 备份 `.bak-20270102`）重启 → 重新提交 → 138 篇入队（新编号 j1–j138），已发布 7 篇自动跳过
+- 仍未做：队列持久化（重启会清）、启动时扫盘自动重新入队、对账命令
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
