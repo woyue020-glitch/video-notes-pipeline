@@ -1049,12 +1049,19 @@ def find_existing_note(platform, url=None, meta=None):
     return None
 
 
-def publish(note_md, title, images=()):
+def publish(note_md, title, images=(), remove=()):
     target_dir = SITE_REPO / "src" / "content" / "notes"
     if not target_dir.is_dir():
         raise SystemExit(f"site repo not found: {SITE_REPO}")
     subprocess.run(["git", "pull", "--rebase", "-q", "origin", "main"], cwd=SITE_REPO,
                    capture_output=True, text=True)
+    # Remove old note files (e.g. a --force text re-run whose title changed) only after the pull:
+    # a working tree with unstaged deletions makes `git pull --rebase` refuse to run.
+    for old in remove:
+        f = target_dir / old
+        if f.is_file():
+            f.unlink()
+            print("removed old note:", f.name, flush=True)
     # note_md was already named by to_note's safe_name (capped at 80 chars); the raw
     # title can be a whole paragraph and exceed the 255-byte filename limit.
     dst = target_dir / note_md.name
@@ -1092,12 +1099,13 @@ def _print_note_title(note_md):
     except OSError:
         t = ""
     if t:
-        print("note-title: " + t, flush=True)
+        print("note-title: " + re.sub(r"\s+", " ", t).strip(), flush=True)
 
 
 def run_text_mode(args):
     """纯文本直通模式（页面「粘贴文本」入口）：跳过下载/转写/清洗，直接 to_note（note_text 模板：小标题 + 摘要 + 导图）→ 发布。
-    去重：按正文（去空白）sha1 的前 12 位作为工作目录名；已发布（PUBLISHED + notes/*.md 存在）就跳过。"""
+    工作目录 = --text-file 所在目录（VPS 把文本传到 pipeline-jobs/text/<sha1(正文去空白)[:12]>/input.txt）；
+    去重：该目录有 PUBLISHED + notes/*.md 就跳过。"""
     text = Path(args.text_file).read_text(encoding="utf-8").strip()
     if not text:
         raise SystemExit("empty text file: " + str(args.text_file))
@@ -1107,6 +1115,7 @@ def run_text_mode(args):
     if not args.force and (work / "PUBLISHED").is_file() and prev:
         print(f"already published: {prev[-1]}")
         print(f"published: {prev[-1]}")
+        _print_note_title(prev[-1])
         return 0
     out_dir = work / "out"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1122,13 +1131,9 @@ def run_text_mode(args):
         return 0
     log("5/5 publish -> shipin-biji")
     note_title = _note_title(note.read_text(encoding="utf-8")[:2000]) or note.stem
-    for old in prev:  # --force 重跑时若 to_note 起了新标题，把上次发布的旧笔记文件删掉（避免重复）
-        if old.name != note.name:
-            gone = SITE_REPO / "src" / "content" / "notes" / old.name
-            if gone.is_file():
-                gone.unlink()
-                print("removed old note:", gone.name, flush=True)
-    dst = publish(note, note_title)
+    # --force 重跑时若 to_note 起了新标题 → 删掉上次发布的旧笔记文件（在 publish 的 pull 之后删）
+    remove = [old.name for old in prev if old.name != note.name]
+    dst = publish(note, note_title, remove=remove)
     (work / "PUBLISHED").write_text(datetime.datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     print("published:", dst)
     return 0
@@ -1177,6 +1182,7 @@ def main():
         if hit:
             print(f"already published: {hit}")
             print(f"published: {hit}")
+            _print_note_title(hit)
             return 0
 
     try:
@@ -1224,6 +1230,7 @@ def main():
         if hit:
             print(f"already published: {hit}")
             print(f"published: {hit}")
+            _print_note_title(hit)
             return 0
     meta["duration"] = probe_duration(media) if media else ""
     print("media:", media)
