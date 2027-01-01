@@ -1,7 +1,7 @@
 # handoff — video-notes pipeline（视频笔记流水线）
 
 给接手的人/模型看的交接说明：读完这一份就能独立跑下一轮。
-最后更新：2026-12-29（UTC）
+最后更新：2027-01-01（UTC）
 
 ## 是什么
 
@@ -169,6 +169,35 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - VPS `video-notes-web.py`：job 完成（含 already published）时记 `noteTitle` = 笔记文件名去掉 `.md`
 - 页面 `pipeline.astro`：「已发布：<文章标题> ↗」链接文字用 `job.noteTitle`（无则回退「打开文章」）
 - 已按新流程合并：shipin-biji PR #1（分支 `pipeline-note-title-link` → merge `47fc4e1`）
+
+## 2027-01-01 小宇宙（播客）平台
+
+- `fetchers/xiaoyuzhou/xiaoyuzhou_fetch.py`：纯 HTTP（无需浏览器/cookie），解析 `www.xiaoyuzhoufm.com/episode/<eid>` 的 `__NEXT_DATA__`
+  （title / pubDate / duration / description / `enclosure.url` 或 `media.source.url` = media.xyzcdn.net 的 m4a）→ `--download out.m4a`
+- `run.py` `fetch_xiaoyuzhou()`：m4a → ffmpeg `audio.mp3`；`author` = 播客名（podcast.title）；`date` 用 pubDate 转 UTC+8；
+  付费/私密单集（payType != FREE / isPrivateMedia）报错
+- 站点 schema enum + index 筛选加了「小宇宙」；to_note PLATFORM_LABELS 加 `xiaoyuzhou: 小宇宙`
+- 样例：《167.相亲坦白局：从因子筛选到认识自己》（财自由，78 分钟）走通
+
+## 2027-01-01 日历页（/calendar/）
+
+- `src/pages/calendar.astro`：月份小日历（有发布的日子高亮 + 篇数，点日期跳到当天）+ 按天倒序时间线；Base 导航加「日历」
+- 「发布日」= `scripts/gen-publish-dates.mjs`（package.json 的 build 前置）从 git 历史生成 `src/data/publish-dates.json`（已 gitignore）：
+  首次新增该笔记的提交日期（UTC+9）；workflow checkout 改 `fetch-depth: 0`
+- 根提交 `3d3273e` 一次性导入的 384 篇用 frontmatter `date` 兜底（383 篇有日期）；`git log -M` 解析改名 → 改名笔记继承旧名日期；
+  只输出当前存在的笔记（519 篇）
+- calendar.astro 在 publish-dates 缺失该 slug 时退回 frontmatter date
+
+## 2027-01-01 code review（9 条）+ simplify（8 处）修复批次
+
+- review（全 nit）：`merge_duplicate_dialogue_turns` 只去重 >8 字的相同句（保留「对。」短插话）；`run_text_mode` 用 frontmatter title
+  当 commit message、`--force` 换标题时删旧笔记；xhs_http 遇到图文直接报「小红书图文笔记暂不支持」；`publish()` 只 `git add`
+  本次图片路径 + 打印 `note-title:` 行（VPS 优先用它当链接文字）；`xhs_http.parse_state` 的 `</script>` 切片 guard；
+  VPS 文本临时文件用完删、上传后 `job.pop("_text")`（simplify）
+- simplify：run.py `_last_json()` helper 替换 7 处重复解析；text 模式 work 目录 = input.txt 所在目录（不再重复算 sha1）；
+  `normalize_speaker_tags` 合并单 regex；`_threads_save_images` 去多余 import；calendar.astro 去掉 byMonth 二级索引；
+  pipeline.astro 文本/链接提交共用 `postRun()`；gen-publish-dates 同路径不读两次 frontmatter
+- 合并：pipeline PR #3（review）/ #4（simplify）；shipin-biji PR #5（gen-publish-dates 改名）/ #6（simplify）
 
 ## 已知问题 / 待办
 
