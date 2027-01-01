@@ -33,7 +33,9 @@ def parse_state(html):
         return None
     seg = html[i:]
     seg = seg[seg.find("=") + 1:]
-    seg = seg[:seg.find("</script>")]
+    end = seg.find("</script>")
+    if end != -1:
+        seg = seg[:end]
     seg = re.sub(r"(?<=[:,\[])undefined(?=[,}\]])", "null", seg)
     try:
         return json.loads(seg)

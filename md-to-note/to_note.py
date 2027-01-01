@@ -389,7 +389,8 @@ def merge_duplicate_dialogue_turns(text):
         m = re.match(r"^\{s:([^}]*)\}[:：]?\s*(.*)$", s)
         if m:
             body = m.group(2).strip()
-            if prev_body is not None and body and body == prev_body:
+            # 只把「整句被复制给两个说话人」当噪声；「对。」「嗯。」这类短插话可由两人各说一次
+            if prev_body is not None and body and body == prev_body and len(body) > 8:
                 while out and out[-1].strip() == "":
                     out.pop()
                 continue
