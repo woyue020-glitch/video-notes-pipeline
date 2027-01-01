@@ -199,6 +199,23 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   pipeline.astro 文本/链接提交共用 `postRun()`；gen-publish-dates 同路径不读两次 frontmatter
 - 合并：pipeline PR #3（review）/ #4（simplify）；shipin-biji PR #5（gen-publish-dates 改名）/ #6（simplify）
 
+## 2027-01-01 作者页（/authors/ + /authors/<slug>/）
+
+- `src/lib/author.ts`：`authorName`（空 → 未知作者）、`authorSlug`（小写、空格→`-`、保留 `\p{L}\p{N}\p{M}_-`，空 → unknown）、
+  `authorHref` → `/authors/<slug>/`、`groupByAuthor(notes)`（按 slug 分组，组内 date 倒序 + title 排序）
+- `src/pages/authors/index.astro`：作者总览（按篇数降序）；`src/pages/authors/[slug].astro`：单个作者全部笔记
+- 首页卡片 / 系列卡 / 笔记页作者名改为作者页链接；Base 导航加「作者」
+- 合并：shipin-biji PR #8（功能）/ #9（`.author-page > h2` 限定，不覆盖 `.note-list h2`）/ #10（simplify）
+
+## 2027-01-01 code review（6 条）+ simplify 批次（作者页 + 文本模式）
+
+- review（全 nit）：`publish(..., remove=())` 在 `git pull --rebase` 之后删旧笔记文件（pull 前删会被 rebase 拒绝）；
+  dedupe 命中分支（含 text 模式）也打 `note-title:`；`run_text_mode` docstring 改成真实契约；
+  `_print_note_title` 折叠空白/换行（VPS 单行正则）；删除一次性脚本 `pr_fix_review.sh`
+- simplify：run.py 三处重复的「already published / published / note-title」抽成 `_report_existing(note_md)`；
+  作者页共用 `groupByAuthor`；`authorSlug` 改单行正则
+- 合并：pipeline PR #6（review）/ #7（simplify）；shipin-biji PR #9（CSS）/ #10（simplify）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
