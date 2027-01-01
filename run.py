@@ -1108,6 +1108,24 @@ def _print_note_title(note_md):
         print("note-title: " + re.sub(r"\s+", " ", t).strip(), flush=True)
 
 
+def _force_note_title(note_md, title):
+    """meta 指定了标题时强制写回 frontmatter（提示词偶尔会改写非空 title），文件名跟着改。"""
+    src = Path(note_md)
+    text = src.read_text(encoding="utf-8")
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        return note_md
+    fm = m.group(1)
+    line = "title: " + json.dumps(title, ensure_ascii=False)
+    fm = re.sub(r"^title:.*$", lambda _: line, fm, count=1, flags=re.M) if re.search(r"^title:", fm, re.M) else line + "\n" + fm
+    fname = re.sub(r'[\\/:*?"<>|\r\n]+', " ", title).strip()[:80] or "note"
+    dst = src.with_name(fname + ".md")
+    if dst != src:
+        src.unlink()
+    dst.write_text("---\n" + fm + "\n---\n" + text[m.end():], encoding="utf-8")
+    return dst
+
+
 def run_text_mode(args):
     """纯文本直通模式（页面「粘贴文本」入口）：跳过下载/转写/清洗，直接 to_note（note_text 模板：小标题 + 摘要 + 导图）→ 发布。
     工作目录 = --text-file 所在目录（VPS 把文本传到 pipeline-jobs/text/<sha1(正文去空白)[:12]>/input.txt）；
@@ -1134,6 +1152,8 @@ def run_text_mode(args):
     }
     log("4/5 to_note (API)")
     note = make_note(cleaned, meta, "mixed", work, template="note_text")
+    if args.text_title:
+        note = _force_note_title(note, args.text_title)
     print("note:", note)
     if args.no_publish:
         log("5/5 publish skipped (--no-publish)")
