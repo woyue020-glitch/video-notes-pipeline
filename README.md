@@ -151,6 +151,7 @@ python3 run.py <url>              # Douyin / Xiaohongshu / Bilibili / YouTube / 
 python3 run.py <url> --no-publish # stop before pushing to the site repo
 python3 run.py <url> --ep 2       # episode number for kanpp / Hongguo (default 1)
 python3 run.py '<url>#ep=2'       # same, via the #ep=N fragment (what the web page sends)
+python3 run.py --text-file note.txt   # 纯文本直通：跳过下载/转写/清洗 → to_note(note_text) → 发布（platform=服务器文件；按文本 sha1 去重）
 ```
 
 kanpp.tv / Hongguo are multi-step: search the series on the site → paste the
@@ -224,6 +225,15 @@ May fail on:
   note (after summary/mindmap, which only see the post text): quotes the
   comment text verbatim, groups by the actual theme (not forced 支持/反对) and
   marks 作者本人 replies as the author's own add-ons, not reader opinions.
+
+## Text pass-through（页面「粘贴文本」）
+
+The pipeline page has a second mode「粘贴文本」: paste raw text → it skips download/transcribe/clean and goes
+straight to `to_note --platform mixed --template note_text` (小标题 + summary + mindmap) → publish.
+Frontmatter: `platform: 服务器文件`, `source: 服务器文件`. Dedupe by sha1 of the text (whitespace stripped):
+`/data/home/pipeline-jobs/text/<hash>/` — a `PUBLISHED` marker there makes a repeated submit reply
+「already published」 (`--force` overrides). API: `POST /api/run {"text": "..."}` → job with `kind: text`
+(the VPS writes the text to a temp file, `instabox cp`s it to the sandbox and runs `run.py --text-file`).
 
 ## VPS service notes (video-notes-web.py)
 

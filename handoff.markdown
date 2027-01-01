@@ -149,6 +149,17 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 - 另：`xhs_fetch.js` evaluate 也直接读 `__INITIAL_STATE__` 的 `masterUrl`/`originVideoKey`
 - 验证：`https://xhslink.com/o/35vdGJYDApJ`（《【大跌】黄金的正确处理方式》，type=video，8:39，65MB）走通
 
+## 2027-01-01 页面新入口：「粘贴文本」直通开关
+
+- 页面（`shipin-biji/src/pages/pipeline.astro`）加模式切换：「贴链接」/「粘贴文本」；贴文本 → `POST /api/run {"text": "..."}`
+- VPS（`video-notes-web.py`）：`/api/run` 接受 `text` → job `kind: text`（`url` 显示为「文本：前40字…」，`_text` 存全文、快照时剔除）；
+  `process()` 把文本写到 `/tmp/vnp_text_<hash>.txt` → `instabox cp` 到 `/data/home/pipeline-jobs/text/<hash>/input.txt` →
+  `run.py --text-file ...`
+- `run.py` 新增 `--text-file`：**跳过下载/转写/清洗** → `to_note --platform mixed --template note_text`（小标题 + summary + mindmap）→ publish；
+  platform/source 都是「服务器文件」；**去重**按正文（去空白）sha1 前 12 位：`/data/home/pipeline-jobs/text/<hash>/PUBLISHED` 存在 → 输出 `already published` 不再发
+- 页面对 text job 的步骤条只显示 检查沙盒 → 整理笔记 → 发布（跳过下载/转写/清洗）；文本失败不给「重试」按钮（重新粘贴即可）
+- 冒烟测试已过（发了一篇测试笔记并删除）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
