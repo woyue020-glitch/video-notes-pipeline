@@ -53,6 +53,40 @@ DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 
 # ---------------- 配置 ----------------
+def _truthy(v):
+    return str(v).strip().lower() in ("yes", "true", "1", "on")
+
+
+def _read_provider(sec, defaults):
+    """Parse one provider section ([api]/[minimax] or [fallback]) into a provider dict."""
+    p = {
+        "api_key": sec.get("api_key", "").strip(),
+        "base_url": sec.get("base_url", "").strip() or defaults["base_url"],
+        "model": sec.get("model", "").strip() or defaults["model"],
+        "stream": _truthy(sec.get("stream", "yes" if defaults["stream"] else "no")),
+        "temperature": float(sec["temperature"]) if sec.get("temperature") else defaults["temperature"],
+        "max_tokens": int(sec["max_tokens"]) if sec.get("max_tokens") else defaults["max_tokens"],
+        "headers": {},
+        "think": _truthy(sec.get("think", "no")),
+        "extra": {},
+    }
+    for key in ("extra_headers", "extra"):
+        raw = sec.get(key, "").strip()
+        if raw:
+            try:
+                val = json.loads(raw)
+            except json.JSONDecodeError:
+                raise SystemExit(f"config.ini: {key} is not valid JSON")
+            if key == "extra_headers":
+                p["headers"].update(val)
+            else:
+                p["extra"] = val
+    oc_session = sec.get("x_opencode_session", "").strip()
+    if oc_session:
+        p["headers"]["x-opencode-session"] = oc_session
+    return p
+
+
 def load_config():
     """env > config.ini > 默认值"""
     cfg = {
@@ -64,52 +98,19 @@ def load_config():
         "max_tokens": 32768,
         "headers": {},
         "think": False,   # MiniMax: thinking disabled by default (fast; huge <think> on noisy ASR otherwise)
+        "extra": {},      # extra payload fields merged into the request body (fallback providers)
         "fallback": None,  # optional [fallback] provider: tried when the primary call fails (e.g. 422 input new_sensitive)
     }
     if CONFIG_PATH.exists():
         cp = configparser.ConfigParser()
         cp.read(CONFIG_PATH, encoding="utf-8")
         sec = cp["api"] if cp.has_section("api") else (cp["minimax"] if cp.has_section("minimax") else None)
+        base = {k: cfg[k] for k in ("base_url", "model", "stream", "temperature", "max_tokens")}
         if sec is not None:
-            cfg["api_key"] = sec.get("api_key", "").strip()
-            cfg["base_url"] = sec.get("base_url", cfg["base_url"]).strip() or cfg["base_url"]
-            cfg["model"] = sec.get("model", cfg["model"]).strip() or cfg["model"]
-            stream = sec.get("stream", "yes").strip().lower()
-            cfg["stream"] = stream in ("yes", "true", "1", "on")
-            if sec.get("temperature"):
-                cfg["temperature"] = float(sec["temperature"])
-            if sec.get("max_tokens"):
-                cfg["max_tokens"] = int(sec["max_tokens"])
-            raw_headers = sec.get("extra_headers", "").strip()
-            if raw_headers:
-                try:
-                    cfg["headers"].update(json.loads(raw_headers))
-                except json.JSONDecodeError:
-                    raise SystemExit("config.ini: extra_headers is not valid JSON")
-            oc_session = sec.get("x_opencode_session", "").strip()
-            if oc_session:
-                cfg["headers"]["x-opencode-session"] = oc_session
-            if sec.get("think") is not None:
-                cfg["think"] = sec.get("think", "no").strip().lower() in ("yes", "true", "1", "on")
+            cfg.update(_read_provider(sec, base))
         # 兜底模型（可选）：主模型调用失败（如 MiniMax 422 input new_sensitive）时改用它重试一次
         if cp.has_section("fallback"):
-            fsec = cp["fallback"]
-            fb = {
-                "api_key": fsec.get("api_key", "").strip(),
-                "base_url": fsec.get("base_url", "").strip(),
-                "model": fsec.get("model", "").strip(),
-                "stream": fsec.get("stream", "no").strip().lower() in ("yes", "true", "1", "on"),
-                "temperature": float(fsec.get("temperature") or cfg["temperature"]),
-                "max_tokens": int(fsec.get("max_tokens") or 8192),
-                "headers": {},
-                "think": False,
-                "extra": {},
-            }
-            if fsec.get("extra", "").strip():
-                try:
-                    fb["extra"] = json.loads(fsec["extra"])
-                except json.JSONDecodeError:
-                    raise SystemExit("config.ini: [fallback] extra is not valid JSON")
+            fb = _read_provider(cp["fallback"], {**base, "base_url": "", "model": "", "stream": False, "max_tokens": 8192})
             if fb["api_key"] and fb["base_url"] and fb["model"]:
                 cfg["fallback"] = fb
 
@@ -132,7 +133,7 @@ def load_config():
             raise SystemExit("CLEAN_API_HEADERS is not valid JSON")
     if os.environ.get("CLEAN_OPENCODE_SESSION", "").strip():
         cfg["headers"]["x-opencode-session"] = os.environ["CLEAN_OPENCODE_SESSION"].strip()
-    if os.environ.get("CLEAN_THINK", "").strip().lower() in ("1", "yes", "true", "on"):
+    if _truthy(os.environ.get("CLEAN_THINK", "")):
         cfg["think"] = True
     return cfg
 
@@ -214,16 +215,28 @@ def _is_minimax(cfg):
     return "minimax" in str(cfg.get("base_url", "")).lower() or str(cfg.get("model", "")).lower().startswith("minimax")
 
 
+_primary_down = False  # 主模型在本进程里失败过：后面的调用直接用兜底（多 chunk 时不再每块先等主模型超时）
+
+
 def call_api(text, system_prompt, cfg):
+    global _primary_down
+    fb = cfg.get("fallback")
+    if fb and _primary_down:
+        return _call_provider(text, system_prompt, fb)
     try:
-        return _call_provider(text, system_prompt, cfg)
+        out = _call_provider(text, system_prompt, cfg)
     except OSError as e:  # URLError/HTTPError and read timeouts (TimeoutError / ConnectionError) are OSError
-        fb = cfg.get("fallback")
         if not fb:
             raise
         print(f"[clean_api] {cfg.get('model')} failed ({getattr(e, 'code', e)}); fallback -> {fb.get('model')}",
               file=sys.stderr, flush=True)
+        _primary_down = True
         return _call_provider(text, system_prompt, fb)
+    if fb and not out.strip():
+        print(f"[clean_api] {cfg.get('model')} returned an empty reply; fallback -> {fb.get('model')}",
+              file=sys.stderr, flush=True)
+        return _call_provider(text, system_prompt, fb)
+    return out
 
 
 def _call_provider(text, system_prompt, cfg):
