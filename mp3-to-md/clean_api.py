@@ -217,13 +217,13 @@ def _is_minimax(cfg):
 def call_api(text, system_prompt, cfg):
     try:
         return _call_provider(text, system_prompt, cfg)
-    except urllib.error.URLError as e:  # HTTPError is a URLError subclass
+    except OSError as e:  # URLError/HTTPError and read timeouts (TimeoutError / ConnectionError) are OSError
         fb = cfg.get("fallback")
-        if not fb or cfg.get("_is_fallback"):
+        if not fb:
             raise
         print(f"[clean_api] {cfg.get('model')} failed ({getattr(e, 'code', e)}); fallback -> {fb.get('model')}",
               file=sys.stderr, flush=True)
-        return _call_provider(text, system_prompt, dict(fb, _is_fallback=True))
+        return _call_provider(text, system_prompt, fb)
 
 
 def _call_provider(text, system_prompt, cfg):
