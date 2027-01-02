@@ -295,8 +295,9 @@ config, `--header "NAME: VALUE"` on the command line, or `CLEAN_API_HEADERS` /
 `CLEAN_OPENCODE_SESSION` env (OpenCode Go uses
 `base_url = https://opencode.ai/zen/go/v1` plus `x-opencode-session`).
 Requests carry a browser User-Agent by default.
-可选 `[fallback]` 段（兜底 provider）：主模型抛 `OSError`（HTTP 4xx/5xx、连接错误、读超时）或返回空回复时
-改用它重试一次（多 chunk 时主模型失败过一次后本进程后续直接用兜底）；
+可选 `[fallback]`（可再加 `[fallback2]`、`[fallback3]` … 按顺序兜底）段（兜底 provider）：
+主模型抛 `OSError`（HTTP 4xx/5xx、连接错误、读超时）或返回空回复时改用它重试
+（多 chunk 时主模型失败过一次后本进程后续直接用兜底；兜底失败/空回复换下一个，成功的那个后续优先）；
 `extra`（JSON）merge 进请求 body。例：MiniMax `422 input new_sensitive` → Cloudflare Workers AI
 `base_url = https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1` + `model = @cf/google/gemma-4-26b-a4b-it`
 + `extra = {"chat_template_kwargs": {"enable_thinking": false}}`（详见 `mp3-to-md/README.md`）。

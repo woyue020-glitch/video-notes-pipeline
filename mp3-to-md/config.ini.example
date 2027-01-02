@@ -29,3 +29,13 @@ max_tokens = 32768
 # stream = no
 # max_tokens = 8192
 # extra = {"chat_template_kwargs": {"enable_thinking": false}}
+#
+# 可再加多个兜底（[fallback2]、[fallback3] …），按顺序尝试：抛 OSError（如 429 额度用完）
+# 或回复为空就换下一个；成功的那个本进程后续优先使用。例如另一个 Cloudflare 账号：
+# [fallback2]
+# api_key = <another cloudflare api token>
+# base_url = https://api.cloudflare.com/client/v4/accounts/<another account_id>/ai/v1
+# model = @cf/google/gemma-4-26b-a4b-it
+# stream = no
+# max_tokens = 8192
+# extra = {"chat_template_kwargs": {"enable_thinking": false}}
