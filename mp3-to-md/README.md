@@ -83,6 +83,26 @@ extra_headers = {"x-opencode-session": "..."}
 `CLEAN_API_BASE` / `OPENAI_BASE_URL`、`CLEAN_API_MODEL` / `OPENAI_MODEL`。
 输出：`<stem>_cleaned.md`，默认写在输入文件旁边（或 `--out-dir`）。
 
+### Fallback provider (`[fallback]`, optional)
+
+主模型调用失败时改用它重试一次：抛 `OSError`（HTTP 4xx/5xx、连接错误、读超时）或回复为空时触发；
+主模型在本进程失败过一次后，后续调用（多 chunk、summary、mindmap）直接用兜底，不再每个 chunk 先等主模型。
+
+```ini
+[fallback]
+api_key = <cloudflare api token>
+base_url = https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1
+model = @cf/google/gemma-4-26b-a4b-it
+stream = no
+max_tokens = 8192
+extra = {"chat_template_kwargs": {"enable_thinking": false}}
+```
+
+- `extra`（JSON）会 merge 进请求 body（如思考模型关 thinking 的 `chat_template_kwargs`）
+- 默认 `stream = no`、`max_tokens = 8192`，`temperature` 继承主模型
+- 没有 `[fallback]` 段时行为与以前一样（不兜底）
+- 场景：MiniMax 返回 `422 input new_sensitive (1026)` 时自动改用 Cloudflare Workers AI（gemma）出稿
+
 ## Notes
 
 - Transcription is single-threaded by design (`cpu_threads=1`,

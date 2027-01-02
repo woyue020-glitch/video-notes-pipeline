@@ -230,10 +230,18 @@ May fail on:
 
 The pipeline page has a second mode「粘贴文本」: paste raw text → it skips download/transcribe/clean and goes
 straight to `to_note --platform mixed --template note_text` (小标题 + summary + mindmap) → publish.
-Frontmatter: `platform: 服务器文件`, `source: 服务器文件`. Dedupe by sha1 of the text (whitespace stripped):
+Frontmatter: `platform: 服务器文件`, `source: 服务器文件` (or a provided source URL). Dedupe by sha1 of the text (whitespace stripped):
 `/data/home/pipeline-jobs/text/<hash>/` — a `PUBLISHED` marker there makes a repeated submit reply
 「already published」 (`--force` overrides). API: `POST /api/run {"text": "..."}` → job with `kind: text`
 (the VPS writes the text to a temp file, `instabox cp`s it to the sandbox and runs `run.py --text-file`).
+
+Optional metadata (for the queue path that only carries the text, put a `meta.json` in the work dir;
+CLI flags win): `--text-author` / `--text-title` / `--text-source` / `--text-duration`.
+`meta.json` fields: `title` / `author` / `source` / `duration`. A non-empty `title` (flag or sidecar) is
+forced onto the generated note (`_force_note_title` → frontmatter title + filename), because `note_text`
+sometimes rewrites it. Batch submitter: local `vnp-batch-text.py <dir|files...> --author 名字 [--limit N] [--dry-run]`
+(parses .md frontmatter, strips `## Raw Transcript` / `[HH:MM:SS]` prefixes, writes the sidecars, submits;
+skips already-published (`PUBLISHED`) or queued texts).
 
 ## VPS service notes (video-notes-web.py)
 
@@ -287,6 +295,11 @@ config, `--header "NAME: VALUE"` on the command line, or `CLEAN_API_HEADERS` /
 `CLEAN_OPENCODE_SESSION` env (OpenCode Go uses
 `base_url = https://opencode.ai/zen/go/v1` plus `x-opencode-session`).
 Requests carry a browser User-Agent by default.
+可选 `[fallback]` 段（兜底 provider）：主模型抛 `OSError`（HTTP 4xx/5xx、连接错误、读超时）或返回空回复时
+改用它重试一次（多 chunk 时主模型失败过一次后本进程后续直接用兜底）；
+`extra`（JSON）merge 进请求 body。例：MiniMax `422 input new_sensitive` → Cloudflare Workers AI
+`base_url = https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1` + `model = @cf/google/gemma-4-26b-a4b-it`
++ `extra = {"chat_template_kwargs": {"enable_thinking": false}}`（详见 `mp3-to-md/README.md`）。
 
 ## Decoupling
 
