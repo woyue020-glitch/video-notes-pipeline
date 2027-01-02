@@ -1163,8 +1163,8 @@ def run_text_mode(args):
     meta["source"] = meta["source"] or "服务器文件"
     log("4/5 to_note (API)")
     note = make_note(cleaned, meta, "mixed", work, template="note_text")
-    if args.text_title:
-        note = _force_note_title(note, args.text_title)
+    if meta["title"]:
+        note = _force_note_title(note, meta["title"])
     print("note:", note)
     if args.no_publish:
         log("5/5 publish skipped (--no-publish)")
