@@ -19,3 +19,13 @@ max_tokens = 32768
 # extra_headers = {"x-opencode-session": "..."}
 # 也可单独写一行：
 # x_opencode_session =
+
+# 兜底模型（可选）：主模型调用失败（如 MiniMax 422 input new_sensitive）时改用它重试一次。
+# 例如 Cloudflare Workers AI 的 OpenAI 兼容接口（token 需要 Account → Workers AI → Edit 权限）：
+# [fallback]
+# api_key = <cloudflare api token>
+# base_url = https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1
+# model = @cf/google/gemma-4-26b-a4b-it
+# stream = no
+# max_tokens = 8192
+# extra = {"chat_template_kwargs": {"enable_thinking": false}}

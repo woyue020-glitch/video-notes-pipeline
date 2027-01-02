@@ -64,6 +64,7 @@ def load_config():
         "max_tokens": 32768,
         "headers": {},
         "think": False,   # MiniMax: thinking disabled by default (fast; huge <think> on noisy ASR otherwise)
+        "fallback": None,  # optional [fallback] provider: tried when the primary call fails (e.g. 422 input new_sensitive)
     }
     if CONFIG_PATH.exists():
         cp = configparser.ConfigParser()
@@ -90,6 +91,27 @@ def load_config():
                 cfg["headers"]["x-opencode-session"] = oc_session
             if sec.get("think") is not None:
                 cfg["think"] = sec.get("think", "no").strip().lower() in ("yes", "true", "1", "on")
+        # 兜底模型（可选）：主模型调用失败（如 MiniMax 422 input new_sensitive）时改用它重试一次
+        if cp.has_section("fallback"):
+            fsec = cp["fallback"]
+            fb = {
+                "api_key": fsec.get("api_key", "").strip(),
+                "base_url": fsec.get("base_url", "").strip(),
+                "model": fsec.get("model", "").strip(),
+                "stream": fsec.get("stream", "no").strip().lower() in ("yes", "true", "1", "on"),
+                "temperature": float(fsec.get("temperature") or cfg["temperature"]),
+                "max_tokens": int(fsec.get("max_tokens") or 8192),
+                "headers": {},
+                "think": False,
+                "extra": {},
+            }
+            if fsec.get("extra", "").strip():
+                try:
+                    fb["extra"] = json.loads(fsec["extra"])
+                except json.JSONDecodeError:
+                    raise SystemExit("config.ini: [fallback] extra is not valid JSON")
+            if fb["api_key"] and fb["base_url"] and fb["model"]:
+                cfg["fallback"] = fb
 
     for key in ("CLEAN_API_KEY", "OPENAI_API_KEY", "MINIMAX_API_KEY"):
         if os.environ.get(key, "").strip():
@@ -193,6 +215,18 @@ def _is_minimax(cfg):
 
 
 def call_api(text, system_prompt, cfg):
+    try:
+        return _call_provider(text, system_prompt, cfg)
+    except urllib.error.URLError as e:  # HTTPError is a URLError subclass
+        fb = cfg.get("fallback")
+        if not fb or cfg.get("_is_fallback"):
+            raise
+        print(f"[clean_api] {cfg.get('model')} failed ({getattr(e, 'code', e)}); fallback -> {fb.get('model')}",
+              file=sys.stderr, flush=True)
+        return _call_provider(text, system_prompt, dict(fb, _is_fallback=True))
+
+
+def _call_provider(text, system_prompt, cfg):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     payload = {
         "model": cfg["model"],
@@ -208,6 +242,8 @@ def call_api(text, system_prompt, cfg):
         payload["stream_options"] = {"include_usage": True}
     if not cfg.get("think", False) and _is_minimax(cfg):
         payload["thinking"] = {"type": "disabled"}   # MiniMax-specific; don't send to other providers
+    if cfg.get("extra"):
+        payload.update(cfg["extra"])
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
@@ -257,7 +293,7 @@ def _stream(req):
 def _nonstream(req):
     with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
         body = json.loads(resp.read().decode("utf-8"))
-    content = body["choices"][0]["message"]["content"]
+    content = body["choices"][0]["message"].get("content") or ""
     content = re.sub(re.escape(THINK_OPEN) + ".*?" + re.escape(THINK_CLOSE), "", content, flags=re.DOTALL)
     content = re.sub(re.escape(THINK_OPEN) + ".*$", "", content, flags=re.DOTALL)
     return content.strip()
