@@ -246,6 +246,19 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   - 对账：`python3 /opt/video-notes-web/video-notes-web.py --reconcile`（pending.json / 活跃队列 / 盘上未完成文本目录）
   - 部署：VPS `/opt/video-notes-web/deploy_after_drain.sh` watcher，每 60s 看 /api/state，0 活跃任务时备份旧文件、换 `video-notes-web.py.new`、restart（日志 `/var/log/vps_deploy_after_drain.log`）
 
+## 2027-01-02 批量导入收尾：140/145 发布 + author/title 修复 + 5 篇被内容审核拦
+
+- 队列结果（23:41–01:15 UTC）：138 篇文本任务 133 done / 5 error（均为 MiniMax `HTTP 422 input new_sensitive (1026)`）
+  + 之前 001–007 = 140/145 已发布
+- 5 篇被拦（MiniMax 输入内容审核，测前缀 ~274 字含 江泽民/习近平/李克强 等即触发；不是 token 长度问题）：
+  035《权力的游戏》与互联网战争相似性、066【番外】新文化趋势（演讲）、100【荐书】我们的使命与担当、
+  112【医疗】中医与巫师、123【家人边界】三观决定家庭的财富（hash 0ed1ee790a83/3a557539709b/7f2ebd1f11b2/925db03b9456/c66510bc76a7，目录有 out/rerun.log，无 PUBLISHED）
+- 修复 1：`vnp-batch-text.py` 的 items 缺 `author` 字段 → meta.json 侧车 author 为空 → 120 篇 author 空/「孙雨辰」等（LLM 猜的）
+  已补 `"author": author`；已发布的 140 篇已在 shipin-biji 修 author 为 孙宇晨（commit `dae5a4f`，deploy success）
+- 修复 2：`run_text_mode` 只有 `--text-title` 才 `_force_note_title`；队列走侧车 title 时没生效 → 50 篇被 LLM 改了标题
+  已改成 `if meta["title"]:`（pipeline PR #16 已合并）；已发布的 50 篇按侧车原题重命名（同 commit `dae5a4f`）
+- 恢复后 service 01:16 自动重启（watcher deploy）→ `restore_from_scan` 把 5 个未完成文本目录重新入队 → 仍 422
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
