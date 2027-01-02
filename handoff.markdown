@@ -259,6 +259,18 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
   已改成 `if meta["title"]:`（pipeline PR #16 已合并）；已发布的 50 篇按侧车原题重命名（同 commit `dae5a4f`）
 - 恢复后 service 01:16 自动重启（watcher deploy）→ `restore_from_scan` 把 5 个未完成文本目录重新入队 → 仍 422
 
+## 2027-01-02 兜底模型（Cloudflare Workers AI）+ 5 篇补完：145/145
+
+- `clean_api.py` 加可选 `[fallback]` provider（config.ini 段，不入库；`config.ini.example` 有模板）：
+  主模型调用抛 `OSError`（HTTPError/URLError/读取超时）→ 换 fallback 重试一次；`extra` 字段可传 `{"chat_template_kwargs": {"enable_thinking": false}}`；
+  `_nonstream` 容忍 `message.content == null`。pipeline PR #18（功能）/ #19（review 修：catch OSError、去掉 dead `_is_fallback`）
+- 沙盒 `mp3-to-md/config.ini` 加了 `[fallback]`：Cloudflare Workers AI OpenAI 兼容接口
+  `https://api.cloudflare.com/client/v4/accounts/a2cc175a92fa037a63204fc222aee543/ai/v1`，model `@cf/google/gemma-4-26b-a4b-it`，stream=no，max_tokens=8192
+- MiniMax 422 `input new_sensitive (1026)` → 自动切 gemma（实测约 16s 出稿，标题由 `_force_note_title` 改回原题）
+- 5 篇重新入队（j6–j10）→ 全部 done publish：035 / 066 / 100 / 112 / 123，author=孙宇晨、标题正确，deploy success
+  → **145/145 全部发布**
+- `vnp-batch-text.py`：`ib()` 剥掉本机 http(s)_proxy/all_proxy 环境变量（instabox CLI 直连 API，走代理会失败）
+
 ## 已知问题 / 待办
 
 1. **沙盒中途被 pause（2026-12-29 05:32:50Z）**：j5 转写到 120/225s 时 box 被 pause，j5 在 VPS 侧 error
