@@ -87,6 +87,18 @@ def _read_provider(sec, defaults):
     return p
 
 
+def _fallback_sections(cp):
+    """兜底 provider 段，按尝试顺序：[fallback]、[fallback2]、[fallback3] …"""
+    sections = [cp["fallback"]] if cp.has_section("fallback") else []
+    numbered = []
+    for name in cp.sections():
+        m = re.fullmatch(r"fallback[_-]?(\d+)", name)
+        if m:
+            numbered.append((int(m.group(1)), cp[name]))
+    sections.extend(sec for _, sec in sorted(numbered))
+    return sections
+
+
 def load_config():
     """env > config.ini > 默认值"""
     cfg = {
@@ -99,7 +111,7 @@ def load_config():
         "headers": {},
         "think": False,   # MiniMax: thinking disabled by default (fast; huge <think> on noisy ASR otherwise)
         "extra": {},      # extra payload fields merged into the request body (fallback providers)
-        "fallback": None,  # optional [fallback] provider: tried when the primary call fails (e.g. 422 input new_sensitive)
+        "fallbacks": [],  # optional [fallback], [fallback2], ... providers: tried in order when the primary call fails
     }
     if CONFIG_PATH.exists():
         cp = configparser.ConfigParser()
@@ -108,11 +120,12 @@ def load_config():
         base = {k: cfg[k] for k in ("base_url", "model", "stream", "temperature", "max_tokens")}
         if sec is not None:
             cfg.update(_read_provider(sec, base))
-        # 兜底模型（可选）：主模型调用失败（如 MiniMax 422 input new_sensitive）时改用它重试一次
-        if cp.has_section("fallback"):
-            fb = _read_provider(cp["fallback"], {**base, "base_url": "", "model": "", "stream": False, "max_tokens": 8192})
+        # 兜底模型（可选）：主模型调用失败（如 MiniMax 422 input new_sensitive）时依次尝试
+        fb_defaults = {**base, "base_url": "", "model": "", "stream": False, "max_tokens": 8192}
+        for fb_sec in _fallback_sections(cp):
+            fb = _read_provider(fb_sec, fb_defaults)
             if fb["api_key"] and fb["base_url"] and fb["model"]:
-                cfg["fallback"] = fb
+                cfg["fallbacks"].append(fb)
 
     for key in ("CLEAN_API_KEY", "OPENAI_API_KEY", "MINIMAX_API_KEY"):
         if os.environ.get(key, "").strip():
@@ -218,25 +231,55 @@ def _is_minimax(cfg):
 _primary_down = False  # 主模型在本进程里失败过：后面的调用直接用兜底（多 chunk 时不再每块先等主模型超时）
 
 
+def _provider_name(p):
+    """日志用短名：模型名 + base_url 里的 Cloudflare account id 前缀（有的话）。"""
+    name = p.get("model") or "?"
+    m = re.search(r"/accounts/([^/]+)", p.get("base_url", ""))
+    if m:
+        name += f"@{m.group(1)[:8]}"
+    return name
+
+
 def call_api(text, system_prompt, cfg):
     global _primary_down
-    fb = cfg.get("fallback")
-    if fb and _primary_down:
-        return _call_provider(text, system_prompt, fb)
+    fbs = cfg.get("fallbacks") or []
+    if fbs and _primary_down:
+        return _call_fallbacks(text, system_prompt, fbs)
     try:
         out = _call_provider(text, system_prompt, cfg)
     except OSError as e:  # URLError/HTTPError and read timeouts (TimeoutError / ConnectionError) are OSError
-        if not fb:
+        if not fbs:
             raise
-        print(f"[clean_api] {cfg.get('model')} failed ({getattr(e, 'code', e)}); fallback -> {fb.get('model')}",
-              file=sys.stderr, flush=True)
+        print(f"[clean_api] {_provider_name(cfg)} failed ({getattr(e, 'code', e)}); "
+              f"fallback -> {_provider_name(fbs[0])}", file=sys.stderr, flush=True)
         _primary_down = True
-        return _call_provider(text, system_prompt, fb)
-    if fb and not out.strip():
-        print(f"[clean_api] {cfg.get('model')} returned an empty reply; fallback -> {fb.get('model')}",
-              file=sys.stderr, flush=True)
-        return _call_provider(text, system_prompt, fb)
+        return _call_fallbacks(text, system_prompt, fbs)
+    if fbs and not out.strip():
+        print(f"[clean_api] {_provider_name(cfg)} returned an empty reply; "
+              f"fallback -> {_provider_name(fbs[0])}", file=sys.stderr, flush=True)
+        return _call_fallbacks(text, system_prompt, fbs)
     return out
+
+
+def _call_fallbacks(text, system_prompt, fbs):
+    """依次尝试兜底 provider：抛 OSError 或回复为空就换下一个；都失败则抛最后一个错误/返回最后的空回复。
+    成功的那个挪到列表最前，本进程后续调用优先用它（如第一个账号 429 额度用完后不再每次都先撞它）。"""
+    for i, fb in enumerate(fbs):
+        last = i == len(fbs) - 1
+        try:
+            out = _call_provider(text, system_prompt, fb)
+        except OSError as e:
+            if last:
+                raise
+            print(f"[clean_api] fallback {_provider_name(fb)} failed ({getattr(e, 'code', e)}); "
+                  f"next -> {_provider_name(fbs[i + 1])}", file=sys.stderr, flush=True)
+            continue
+        if out.strip() or last:
+            if i:
+                fbs.insert(0, fbs.pop(i))
+            return out
+        print(f"[clean_api] fallback {_provider_name(fb)} returned an empty reply; "
+              f"next -> {_provider_name(fbs[i + 1])}", file=sys.stderr, flush=True)
 
 
 def _call_provider(text, system_prompt, cfg):
