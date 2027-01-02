@@ -83,10 +83,12 @@ extra_headers = {"x-opencode-session": "..."}
 `CLEAN_API_BASE` / `OPENAI_BASE_URL`、`CLEAN_API_MODEL` / `OPENAI_MODEL`。
 输出：`<stem>_cleaned.md`，默认写在输入文件旁边（或 `--out-dir`）。
 
-### Fallback provider (`[fallback]`, optional)
+### Fallback providers (`[fallback]`, `[fallback2]`, …, optional)
 
-主模型调用失败时改用它重试一次：抛 `OSError`（HTTP 4xx/5xx、连接错误、读超时）或回复为空时触发；
+主模型调用失败时改用它重试：抛 `OSError`（HTTP 4xx/5xx、连接错误、读超时）或回复为空时触发；
 主模型在本进程失败过一次后，后续调用（多 chunk、summary、mindmap）直接用兜底，不再每个 chunk 先等主模型。
+兜底可以配多个段：`[fallback]`、`[fallback2]`、`[fallback3]` … 按顺序尝试（如第一个账号 429 额度用完 → 下一个），
+成功的那个本进程后续优先使用。
 
 ```ini
 [fallback]
@@ -96,6 +98,11 @@ model = @cf/google/gemma-4-26b-a4b-it
 stream = no
 max_tokens = 8192
 extra = {"chat_template_kwargs": {"enable_thinking": false}}
+
+[fallback2]      # 可选：第二个账号，[fallback] 失败时再用
+api_key = <another cloudflare api token>
+base_url = https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1
+...
 ```
 
 - `extra`（JSON）会 merge 进请求 body（如思考模型关 thinking 的 `chat_template_kwargs`）
