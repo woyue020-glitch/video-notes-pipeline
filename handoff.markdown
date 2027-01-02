@@ -263,7 +263,7 @@ ssh -i ~/.ssh/racknerd_198.44.20.203_ecdsa root@198.44.20.203 'tail -1 /opt/vide
 
 - `clean_api.py` 加可选 `[fallback]` provider（config.ini 段，不入库；`config.ini.example` 有模板）：
   主模型调用抛 `OSError`（HTTPError/URLError/读取超时）→ 换 fallback 重试一次；`extra` 字段可传 `{"chat_template_kwargs": {"enable_thinking": false}}`；
-  `_nonstream` 容忍 `message.content == null`。pipeline PR #18（功能）/ #19（review 修：catch OSError、去掉 dead `_is_fallback`）
+  `_nonstream` 容忍 `message.content == null`。pipeline PR #18（功能）/ #19（review 修：catch OSError、去掉 dead `_is_fallback`）/ #21（simplify：`_read_provider` 共用解析、`_truthy`、主模型失败后本进程后续直接用兜底、空回复也走兜底）
 - 沙盒 `mp3-to-md/config.ini` 加了 `[fallback]`：Cloudflare Workers AI OpenAI 兼容接口
   `https://api.cloudflare.com/client/v4/accounts/a2cc175a92fa037a63204fc222aee543/ai/v1`，model `@cf/google/gemma-4-26b-a4b-it`，stream=no，max_tokens=8192
 - MiniMax 422 `input new_sensitive (1026)` → 自动切 gemma（实测约 16s 出稿，标题由 `_force_note_title` 改回原题）
